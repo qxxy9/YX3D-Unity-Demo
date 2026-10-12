@@ -1,0 +1,67 @@
+# Unity 生成目录
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# Unity 自动生成的工程文件
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+
+# 上面工程文件对应的 meta，也不该进仓库
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+
+# 构建产物
+*.apk
+*.aab
+*.unitypackage
+*.app
+
+# 崩溃与性能报告
+/[Ss]ys[Dd]iag*/
+sysinfo.txt
+
+# IDE / 编辑器缓存
+.vs/
+.vsconfig
+.idea/
+.vscode/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# ---------------------------------------------------------------
+# 付费商店素材包（Abandoned Hospital，2.0GB / 1041 个文件）
+# 不进仓库的原因：
+#   1. 体积 2GB，push 极慢且会触发 GitHub 仓库过大警告
+#   2. 付费素材再分发违反 Unity Asset Store 协议
+# 素材仍在本机 Assets\LeartesStudios 下，Unity 照常使用，只是不被 git 跟踪。
+# 若 clone 后需要完整场景，请自行从 Asset Store 导入该资源包。
+# ---------------------------------------------------------------
+/[Aa]ssets/LeartesStudios/
+
+# dotnet 验证工具的编译产物（Tools/ 下的源码 .cs 是要留的）
+[Tt]ools/**/bin/
+[Tt]ools/**/obj/
+
+# 注意：*.meta 绝对不能忽略 —— Unity 靠它维护资源引用
