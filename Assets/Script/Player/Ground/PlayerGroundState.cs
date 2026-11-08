@@ -23,5 +23,10 @@ public abstract class PlayerGroundState : PlayerState
     public override void Update()
     {
         player.Motor.SetMoveVelocity(PlanarVelocity);
+
+        // 第一人称下身体朝向 = 相机的水平朝向（往哪看就朝哪）。
+        // 提交逻辑只写这一遍，子类不用各自处理。
+        // 不登记朝向的地面状态（将来若有）就是"身体不跟着视线转"。
+        player.Motor.SetFacing(Quaternion.Euler(0f, player.Data.CameraYaw, 0f));
     }
 }

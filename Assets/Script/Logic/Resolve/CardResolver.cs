@@ -94,44 +94,10 @@ namespace Yx3d.Logic
             ExecuteEffectsToSink(sink, enemy, player, card, null);
         }
 
-        /// <summary>事件类节点用：把一组事件卡的效果结算到跑图状态上（S4/S5 使用）。</summary>
-        public EventSink ResolveEventCard(CardSpec card, EffectContext template)
-        {
-            EventSink sink = new EventSink();
-            if (card == null) return sink;
-
-            for (int i = 0; i < card.Effects.Count; i++)
-            {
-                EffectSpec eff = card.Effects[i];
-                IEffectExecutor exec;
-                if (!_executors.TryGet(eff.Kind, out exec)) continue;
-
-                EffectContext ctx = new EffectContext();
-                ctx.State = template != null ? template.State : null;
-                ctx.Spec = eff;
-                ctx.Source = template != null ? template.Source : null;
-                ctx.Target = template != null ? template.Target : null;
-                ctx.Card = template != null ? template.Card : null;
-                ctx.Sink = sink;
-                ctx.EffectIndex = i;
-
-                if (!sink.TryEnter())
-                {
-                    // 限深触顶：放弃这次结算，但保留已有事件
-                    break;
-                }
-                try
-                {
-                    exec.Execute(ctx);
-                }
-                finally
-                {
-                    sink.Exit();
-                }
-            }
-
-            return sink;
-        }
+        // 【S4 变更】原先这里有个 ResolveEventCard(CardSpec, EffectContext) —— S1 时预留的。
+        // 它从未被调用过，且方向是错的：事件结算的作用对象是 IRunState，
+        // 与战斗侧的 CombatState 没有一处规则相同，塞在这里只会让两边都长出 if-else。
+        // 已独立为同目录下的 EventResolver + EffectExecutorRegistry.CreateEventDefault()。
 
         // ————————————————————————————————————————————————
 
@@ -155,32 +121,81 @@ namespace Yx3d.Logic
             {
                 EffectSpec eff = effects[i];
 
-                IEffectExecutor exec;
-                if (!_executors.TryGet(eff.Kind, out exec))
+                // ——— 全体牌：逐个活敌各执行一次 ———
+                // 【S7 修掉的真缺陷】改之前 TargetKind.EnemyAll 与 EnemySingle 走的是同一条路
+                // （ResolveTarget 只挑出**一个**活敌），所以"对全体造成伤害"实际只打到第一个。
+                // 而最小遭遇里只有一个敌人 —— 这个缺陷永远不会自己暴露出来。
+                if (st != null && spec.Target == TargetKind.EnemyAll && EffectHitsCardTarget(eff.Kind))
                 {
-                    throw new KeyNotFoundException("卡牌 " + spec.Id + " 的效果 " + eff.Kind + " 没有注册执行器");
+                    // 每次重新取活敌：前一下可能已经把某一个打死了
+                    List<CombatantState> alive = st.LivingEnemies();
+                    for (int k = 0; k < alive.Count; k++)
+                    {
+                        if (alive[k].IsDead) continue;
+                        if (!ExecuteOn(sink, st, spec, eff, source, alive[k], card, i)) return;   // 限深触顶
+                    }
+                    continue;
                 }
 
-                EffectContext ctx = new EffectContext();
-                ctx.State = st;
-                ctx.Spec = eff;
-                ctx.Source = source;
-                ctx.Target = PickTargetFor(eff, spec, source, target);
-                ctx.Card = card;
-                ctx.Sink = sink;
-                ctx.EffectIndex = i;
-
-                if (!sink.TryEnter()) break;   // 限深触顶
-                try
-                {
-                    exec.Execute(ctx);
-                }
-                finally
-                {
-                    sink.Exit();
-                }
+                if (!ExecuteOn(sink, st, spec, eff, source,
+                               PickTargetFor(eff, spec, source, target), card, i)) return;
 
                 if (target != null && target.IsDead) break;   // 目标死了，后续效果不再打尸体
+            }
+        }
+
+        /// <summary>
+        /// 跑一个效果。返回 false = 事件流水限深触顶，调用方必须把整张牌停下。
+        /// 【为什么抽成方法】全体牌要按敌人循环，而"循环体"与"单目标"必须走**同一段**执行逻辑 ——
+        /// 抄一份出来就迟早会分叉（改了一处忘了另一处，正是这个工程反复踩的那类坑）。
+        /// </summary>
+        private bool ExecuteOn(EventSink sink, CombatState st, CardSpec spec, EffectSpec eff,
+                               CombatantState source, CombatantState target,
+                               CardInstance card, int effectIndex)
+        {
+            IEffectExecutor exec;
+            if (!_executors.TryGet(eff.Kind, out exec))
+            {
+                throw new KeyNotFoundException("卡牌 " + spec.Id + " 的效果 " + eff.Kind + " 没有注册执行器");
+            }
+
+            EffectContext ctx = new EffectContext();
+            ctx.State = st;
+            ctx.Spec = eff;
+            ctx.Source = source;
+            ctx.Target = target;
+            ctx.Card = card;
+            ctx.Sink = sink;
+            ctx.EffectIndex = effectIndex;
+
+            if (!sink.TryEnter()) return false;   // 限深触顶
+            try
+            {
+                exec.Execute(ctx);
+            }
+            finally
+            {
+                sink.Exit();
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 该效果是不是"打在牌的目标身上"。
+        /// **必须与 PickTargetFor 的分区分毫不差** —— 全体牌靠它决定要不要按敌人循环。
+        /// 两边一旦不一致，就会出现"防御牌也按敌人数加了好几层护甲"这类极难查的错。
+        /// </summary>
+        private static bool EffectHitsCardTarget(EffectKind kind)
+        {
+            switch (kind)
+            {
+                case EffectKind.Block:
+                case EffectKind.Draw:
+                case EffectKind.Heal:
+                case EffectKind.GainEnergy:
+                    return false;     // 作用于自己 / 本回合资源
+                default:
+                    return true;      // Damage / ApplyStatus
             }
         }
 
@@ -188,6 +203,7 @@ namespace Yx3d.Logic
         /// 效果各自去找自己的目标。
         /// 【关键】默认分支只返回这张牌的目标，不往 source 回退 ——
         /// 攻击牌没有合法目标时必须"什么都不做"，绝不能变成打自己。
+        /// 【与 EffectHitsCardTarget 是镜像关系，改一处必须改另一处。】
         /// </summary>
         private static CombatantState PickTargetFor(EffectSpec eff, CardSpec spec,
                                                     CombatantState source, CombatantState target)
@@ -197,7 +213,8 @@ namespace Yx3d.Logic
                 case EffectKind.Block:
                 case EffectKind.Draw:
                 case EffectKind.Heal:
-                    // 这三类默认作用于自己（"抽牌抽给谁"没有别的解释）
+                case EffectKind.GainEnergy:
+                    // 这几类默认作用于自己（"抽牌抽给谁""能量给谁"都没有别的解释）
                     return source != null ? source : target;
                 default:
                     return target;
@@ -210,8 +227,19 @@ namespace Yx3d.Logic
             {
                 case TargetKind.Self:
                     return st.Player;
-                case TargetKind.EnemySingle:
+
                 case TargetKind.EnemyAll:
+                    // 全体牌**没有单一目标** —— 每个效果自己在 ExecuteEffectsCore 里遍历活敌。
+                    // 这里刻意回 null，而不是"第一个活敌"：返回值会写进 CardPlayedEvent.TargetId，
+                    // 报一个假的单体目标，日志和表现层都会以为这是一张单体牌。
+                    //
+                    // 【与 ExecuteEffectsCore 的全体分支是一对，两个都必须在场】
+                    //   只留那里（改回"第一个活敌"）→ 假目标 + "目标已死就 break"会误伤 AOE 牌的后半段效果；
+                    //   只留这里（去掉那个循环）→ 全体牌变成**什么都不做**（target 为 null，伤害执行器直接返回）。
+                    // 后者正是反证测试验证过的形态：撤掉循环后 K37~K39 三条断言当场失败，而不是静默打单体。
+                    return null;
+
+                case TargetKind.EnemySingle:
                 case TargetKind.None:
                 default:
                     if (!string.IsNullOrEmpty(targetId))

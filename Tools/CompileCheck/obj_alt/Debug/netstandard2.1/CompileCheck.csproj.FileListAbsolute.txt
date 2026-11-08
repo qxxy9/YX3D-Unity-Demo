@@ -1,0 +1,9 @@
+E:\unity\yx3d\Tools\CompileCheck\bin_alt\Debug\netstandard2.1\Yx3d.CompileCheck.deps.json
+E:\unity\yx3d\Tools\CompileCheck\bin_alt\Debug\netstandard2.1\Yx3d.CompileCheck.dll
+E:\unity\yx3d\Tools\CompileCheck\bin_alt\Debug\netstandard2.1\Yx3d.CompileCheck.pdb
+E:\unity\yx3d\Tools\CompileCheck\obj_alt\Debug\netstandard2.1\CompileCheck.csproj.AssemblyReference.cache
+E:\unity\yx3d\Tools\CompileCheck\obj_alt\Debug\netstandard2.1\CompileCheck.GeneratedMSBuildEditorConfig.editorconfig
+E:\unity\yx3d\Tools\CompileCheck\obj_alt\Debug\netstandard2.1\CompileCheck.csproj.CoreCompileInputs.cache
+E:\unity\yx3d\Tools\CompileCheck\obj_alt\Debug\netstandard2.1\CompileCheck.sourcelink.json
+E:\unity\yx3d\Tools\CompileCheck\obj_alt\Debug\netstandard2.1\Yx3d.CompileCheck.dll
+E:\unity\yx3d\Tools\CompileCheck\obj_alt\Debug\netstandard2.1\Yx3d.CompileCheck.pdb

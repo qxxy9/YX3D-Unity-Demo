@@ -56,14 +56,55 @@ namespace Yx3d.Logic
         //     目的是让后续加事件节点不需要回来改 Logic（验证"不改核心代码"）。
         Rest = 5,           // 休息：回血
         Upgrade = 6,        // 升级：强化一张牌
-        OpenChest = 7,      // 开启宝箱：获得资源
+
+        // 获得遗物（S25）。
+        //
+        // 【它顶掉的那一格】
+        // 7 号原先叫 OpenChest，"开启宝箱：获得资源"，S5 起就一直是个**没人实现的预留**：
+        // 宝箱当时是靠"复用 Rest 回血 20"过关的，OpenChest 只在战斗表里挂了个拒绝器。
+        // 留着一个永远不进事件表的 kind，唯一的后果是让人以为某处实现了它。
+        // 现在"开箱获得遗物"真的要做，这个位置就有了正经语义 —— 于是把它换成 GainRelic，
+        // 编号不复用成 9 是刻意的：7 号空着会让后来的人以为还有一条路没接上。
+        GainRelic = 7,      // 获得遗物：从"还没持有的"里随机掉 N 件（Magnitude = 件数）
+
+        // ——— 战斗用新效果（S7 起）———
+        // 它的作用对象是"本回合的可用能量"，既不是参战者（Damage/Block/Heal/ApplyStatus）
+        // 也不是牌堆（Draw）—— 所以是一条新的效果种类，而不是复用某个已有的。
+        // 这正是"加一种新效果种类 = 新执行器 + 注册一行"的那条线。
+        GainEnergy = 8,     // 获得能量：加在 CombatState.Energy 上
+
+        /// <summary>
+        /// 按护甲算伤害（S33）：伤害 = max(自身当前护甲 / 2, Magnitude)。
+        ///
+        /// 【为什么要单独一个 Kind】它是**读自己状态**的效果，而不是三个固定参数的组合：
+        /// 同一张牌在不同回合打出的伤害完全不同（护甲被清空时就只有保底值）。
+        /// 用 Damage + 一个外置倍率表达不了，因为它依赖结算那一刻的护甲。
+        /// </summary>
+        DamageFromBlock = 9,
     }
 
+    /// <summary>
+    /// 状态种类。
+    ///
+    /// 【加成员的规矩】在这里加一行，**必须**同时去 StatusCatalog 表里加一行 ——
+    /// 表是按枚举序号索引的，数量或顺序对不上会在静态构造里当场抛异常
+    /// （否则新状态会表现为"施加了但什么都不发生"，而且不报错）。
+    /// </summary>
     public enum StatusKind
     {
         Strength = 0,       // 攻击加成（每层 +1 伤害）
         Vulnerable = 1,     // 易伤：受到伤害 ×1.5
         Weak = 2,           // 虚弱：造成伤害 ×0.75
+        Deferred = 3,       // 延迟伤害：已记账、待结算的伤害（层数 = 待扣的血）
+
+        /// <summary>
+        /// 荆棘（S33）：**被攻击时**对攻击者反伤，层数 = 每次反多少。
+        ///
+        /// 【为什么它必须是一个 Status，而不是一张牌的效果】
+        /// 它是"持久属性"：挂在身上，之后每一次挨打都要生效，而且**不看攻击者的回合**。
+        /// 做成一次性效果就只能覆盖"下一次"，做进敌人脚本又会在多段攻击下算错。
+        /// </summary>
+        Thorns = 4,
     }
 
     /// <summary>
@@ -117,6 +158,25 @@ namespace Yx3d.Logic
         public CardType Type;
         public TargetKind Target;
         public IReadOnlyList<EffectSpec> Effects;
+
+        /// <summary>
+        /// 这张牌升级后变成哪张牌（CardSpec.Id）。空字符串 = 不可升级。
+        /// 为什么不另建一张 UpgradeTable：升级关系本来就是"卡牌自身的属性"，
+        /// 挪到表里就有两个事实来源 —— 加了卡却忘了登记表，会静默变成"不可升级"，最难查的那种 bug。
+        /// </summary>
+        public string UpgradedIntoId = string.Empty;
+
+        /// <summary>
+        /// 打出一张「发现」牌：从哪个卡池现场抽几张让玩家选，选中的牌进**本场战斗的手牌**。
+        /// 空字符串 = 这张牌不是发现牌。
+        ///
+        /// 【为什么只存一个池 id，不存"抽几张 / 去哪 / 放弃项"】
+        /// 那些全在池上（CardPool）。卡只说"我要用哪个池"，于是改抽几张、改去向
+        /// 都是改数据，不用碰这张卡、也不用碰任何代码。
+        /// 【为什么是"同步完成"的效果】打出这张牌在 L3 里当场结束（扣费、进弃牌堆），
+        /// 它留下的只是一次待办的选择请求 —— 见 CombatMode.TryPostPendingDiscover。
+        /// </summary>
+        public string DiscoverPoolId = string.Empty;
 
         public CardSpec(string id, string displayName, int cost,
                         CardCategory category, CardType type, TargetKind target,

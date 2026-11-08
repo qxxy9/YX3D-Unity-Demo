@@ -58,7 +58,18 @@ Thumbs.db
 # 素材仍在本机 Assets\LeartesStudios 下，Unity 照常使用，只是不被 git 跟踪。
 # 若 clone 后需要完整场景，请自行从 Asset Store 导入该资源包。
 # ---------------------------------------------------------------
-/[Aa]ssets/LeartesStudios/
+/[Aa]ssets/exit-8.fbx
+/[Aa]ssets/exit-8.fbx.meta
+/[Aa]ssets/exit-8.fbm/
+/[Aa]ssets/exit-8.fbm.meta
+/[Aa]ssets/Textures/cj/
+/[Aa]ssets/Textures.meta
+/[Aa]ssets/Textures/cj.meta
+/[Aa]ssets/Textures/character/
+/[Aa]ssets/Textures/character.meta
+/[Aa]ssets/Resources/Player/Untitled.fbx
+/[Aa]ssets/Resources/Player/Untitled.fbx.meta
+/[Aa]ssets/Resources/Player/Untitled.fbm/
 
 # dotnet 验证工具的编译产物（Tools/ 下的源码 .cs 是要留的）
 [Tt]ools/**/bin/

@@ -73,10 +73,12 @@ namespace Yx3d.Headless
                     new EffectSpec(EffectKind.Upgrade, 1),
                 }));
 
+            // 开启 = 获得遗物（S25）。这份 fixture 只给"卡牌化选择"那几条老场景用，
+            // 它们不结算这张牌的效果，所以这里换成 GainRelic 只是跟着枚举一起改名。
             cards.Add(new CardSpec(OpenChest, "开启", 0, CardCategory.Event, CardType.Event, TargetKind.None,
                 new[]
                 {
-                    new EffectSpec(EffectKind.OpenChest, 1),
+                    new EffectSpec(EffectKind.GainRelic, 1),
                 }));
 
             cards.Add(new CardSpec(LeaveChest, "离开", 0, CardCategory.Event, CardType.Event, TargetKind.None,

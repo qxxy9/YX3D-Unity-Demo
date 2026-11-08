@@ -1,17 +1,22 @@
 using UnityEngine;
 
 /// <summary>
-/// ÒÆ¶¯ÄÜÁ¦²ã£¨L1£©£ºÖ»Ìá¹©"¶¯´Ê"£¬²»×Ô¼ºÃ¿Ö¡¾ö¶¨×öÊ²Ã´¡£
+/// ç§»åŠ¨èƒ½åŠ›å±‚ï¼ˆL1ï¼‰ï¼Œåªæä¾›"åŠ¨è¯"ï¼Œä¸è‡ªå·±æ¯å¸§å†³å®šåšä»€ä¹ˆã€‚
 ///
-/// ¹Ø¼üÔ¼¶¨ ¡ª¡ª opt-in£º
-///   Ã¿Ö¡¿ªÍ· BeginFrame() °Ñ"±¾Ö¡Ïë×ßµÄËÙ¶È"ÇåÁã£¬
-///   Ë­Ïë¶¯Ë­µ÷ SetMoveVelocity() µÇ¼Ç£¬Ö¡Ä© Apply() Ò»´ÎĞÔÌá½»¡£
-///   Ã»ÓĞÈÎºÎ×´Ì¬µÇ¼Ç = ËÙ¶È 0 = ½ÇÉ«Õ¾×¡¡£
+/// å…³é”®çº¦å®š â€”â€” opt-inï¼š
+///   æ¯å¸§å¼€å¤´ BeginFrame() æŠŠ"æœ¬å¸§æƒ³èµ°çš„é€Ÿåº¦"æ¸…é›¶ï¼Œ
+///   è°æƒ³åŠ¨è°ç”¨ SetMoveVelocity() ç™»è®°ï¼Œå¸§æœ« Apply() ä¸€æ¬¡æ€§æäº¤ã€‚
+///   æ²¡æœ‰ä»»ä½•çŠ¶æ€ç™»è®° = é€Ÿåº¦ 0 = è§’è‰²ç«™ä½ã€‚
 ///
-/// ÓÚÊÇ"Õ½¶·ÖĞ²»ÄÜ×ß""Ñ£ÔÎÊ±²»ÄÜ×ß"²»ĞèÒªÈÎºÎ if ¡ª¡ª
-/// ÄÇ¸ö×´Ì¬²»È¥µÇ¼ÇËÙ¶È¼´¿É¡£ÃÅ¿Ø = ÓĞÃ»ÓĞÈËÉùÃ÷Òª¶¯£¬¶ø²»ÊÇÌõ¼şÅÅ³ı¡£
+/// äºæ˜¯"æˆ˜æ–—ä¸­ä¸èƒ½èµ°""çœ©æ™•æ—¶ä¸èƒ½èµ°"ä¸éœ€è¦ä»»ä½• if â€”â€”
+/// é‚£ä¸ªçŠ¶æ€ä¸å»ç™»è®°é€Ÿåº¦å³å¯ã€‚åˆ¤æ® = åŠ ä¸€ä¸ªåŠ¨ä½œåå·²æœ‰çŠ¶æ€ç±»ä¸éœ€è¦æ”¹ï¼ˆå¢å£°æ˜ï¼Œä¸æ˜¯åŠ åˆ¤æ–­ï¼‰ã€‚
 ///
-/// ²»ÈÏÊ¶ PlayerData¡¢²»¶ÁÊäÈëÒâÍ¼£ºÒâÍ¼¹éÊı¾İ²ã£¬È¨ÏŞ¹é×´Ì¬²ã£¬ÕâÀïÖ»¹ÜÎïÀí¡£
+/// è½¬å‘åŒæ ·æ˜¯ opt-inï¼ˆ2026-10-12 æ”¹ï¼‰ï¼š
+///   åŸæ¥åªè¦ç™»è®°äº†é€Ÿåº¦å°±æ— æ¡ä»¶æœç§»åŠ¨æ–¹å‘è½¬ â€”â€” é‚£æ˜¯ç¬¬ä¸‰äººç§°çš„åšæ³•ã€‚
+///   ç¬¬ä¸€äººç§°ä¸‹æŒ‰ A ä¾§ç§»ä¼šè®©èº«ä½“å·¦è½¬ï¼Œä¸"èº«ä½“æœå‘ = ç›¸æœº yaw"ç›´æ¥æ‰“æ¶ã€‚
+///   æ‰€ä»¥è½¬å‘ä¹Ÿæ”¹æˆç™»è®°åˆ¶ï¼šSetFacing(quat)ã€‚ä¸ç™»è®° = ä¸è½¬ã€‚
+///
+/// ä¸è®¤è¯† PlayerData â€”â€” æ•°æ®æ˜¯æ„å›¾ã€ç™»è®°æ˜¯æƒé™ï¼Œä¸¤è€…ä¸åŒï¼Œè§ 10-åŠ¨ä½œå½’å±ä¸Motoré™çº§.mdã€‚
 /// </summary>
 public class PlayerMotor
 {
@@ -20,14 +25,17 @@ public class PlayerMotor
     private float _gravity;
     private float _turnSpeed;
 
-    private Vector3 _planarVelocity;      // ±¾Ö¡Ë®Æ½ËÙ¶È£¬ÓÉ×´Ì¬µÇ¼Ç
-    private bool _registered;             // ±¾Ö¡ÊÇ·ñÓĞÈËµÇ¼Ç
-    private float _verticalVelocity;      // ÖØÁ¦ÀÛ»ı£¬¿çÖ¡±£Áô
+    private Vector3 _planarVelocity;      // æœ¬å¸§æ°´å¹³é€Ÿåº¦ï¼Œç”±çŠ¶æ€ç™»è®°
+    private bool _registered;             // æœ¬å¸§æ˜¯å¦æœ‰äººç™»è®°è¿‡é€Ÿåº¦
+    private float _verticalVelocity;      // é‡åŠ›ç´¯ç§¯ï¼Œè·¨å¸§ä¿ç•™
 
-    /// <summary>ÉÏÒ»Ö¡ Move Ö®ºóµÄ×ÅµØ½á¹û¡£ÓÉ Player Í¬²½¸ø PlayerData.IsGrounded¡£</summary>
+    private Quaternion _facing;           // æœ¬å¸§è¦è½¬åˆ°çš„æœå‘ï¼Œç”±çŠ¶æ€ç™»è®°
+    private bool _facingRegistered;       // æœ¬å¸§æ˜¯å¦æœ‰äººç™»è®°è¿‡æœå‘
+
+    /// <summary>æœ€è¿‘ä¸€å¸§ Move ä¹‹åçš„ç€åœ°ç»“æœï¼Œç”± Player åŒæ­¥è¿› PlayerData.IsGroundedã€‚</summary>
     public bool IsGrounded { get; private set; }
 
-    /// <summary>µ±Ç°³¯Ïò¡£Ö»ÓĞÕæµÄÒÆ¶¯¹ı²Å»á¸üĞÂ£¬¾²Ö¹Ê±±£ÁôÉÏÒ»´Î³¯Ïò¡£</summary>
+    /// <summary>å½“å‰æœå‘ã€‚åªåœ¨æœ‰äººç™»è®°æœå‘æ—¶æ‰æ›´æ–°ï¼Œåœæ­¢æ—¶ä¿ç•™ä¸Šä¸€æ¬¡å€¼ã€‚</summary>
     public Vector3 FacingDir { get; private set; }
 
     public void Bind(CharacterController controller, Transform self, float gravity, float turnSpeed)
@@ -39,16 +47,17 @@ public class PlayerMotor
         FacingDir = self != null ? self.forward : Vector3.forward;
     }
 
-    /// <summary>Ã¿Ö¡¿ªÍ·µ÷ÓÃ£ºÇå¿ÕÉÏÒ»Ö¡µÄµÇ¼Ç¡£Ã»±»ÖØĞÂµÇ¼ÇµÄ¾ÍÊÇ²»¶¯¡£</summary>
+    /// <summary>æ¯å¸§å¼€å¤´è°ƒç”¨ï¼Œæ¸…æ‰ä¸Šä¸€å¸§çš„ç™»è®°ã€‚æ²¡äººé‡æ–°ç™»è®°çš„å°±æ˜¯ä¸åšã€‚</summary>
     public void BeginFrame()
     {
         _planarVelocity = Vector3.zero;
         _registered = false;
+        _facingRegistered = false;
     }
 
     /// <summary>
-    /// ×´Ì¬µÇ¼Ç±¾Ö¡ÏëÒªµÄË®Æ½ËÙ¶È£¨ÊÀ½ç¿Õ¼ä£¬y ·ÖÁ¿»á±»ºöÂÔ£©¡£
-    /// ²»µ÷ÓÃ¾ÍÊÇ²»¶¯ ¡ª¡ª ÕâÊÇÈ«²¿"½ûÖ¹ÒÆ¶¯"»úÖÆµÄÎ¨Ò»ÊµÏÖ¡£
+    /// çŠ¶æ€ç™»è®°æœ¬å¸§æƒ³è¦çš„æ°´å¹³é€Ÿåº¦ï¼ˆä¸–ç•Œç©ºé—´ï¼Œy åˆ†é‡ä¼šè¢«å¿½ç•¥ï¼‰ã€‚
+    /// ä¸è°ƒç”¨å°±æ˜¯ä¸åŠ¨ â€”â€” è¿™æ˜¯å…¨å±€"ç¦æ­¢ç§»åŠ¨"æœºåˆ¶çš„å”¯ä¸€å®ç°ã€‚
     /// </summary>
     public void SetMoveVelocity(Vector3 planar)
     {
@@ -57,8 +66,18 @@ public class PlayerMotor
     }
 
     /// <summary>
-    /// Ö¡Ä©Í³Ò»Ìá½»£ººÏ²¢ÖØÁ¦¡¢×ªÏò£¬Ò»Ö¡Ö»µ÷Ò»´Î controller.Move
-    /// £¨¶à´Î Move »áÖØ¸´×öÅö×²Çó½â£¬¼ÈºÄĞÔÄÜÓÖÈİÒ×ÒıÆğ¶¶¶¯£©¡£
+    /// çŠ¶æ€ç™»è®°æœ¬å¸§æƒ³è¦çš„èº«ä½“æœå‘ã€‚ä¸ç™»è®° = ä¸è½¬å‘ï¼ˆä¿æŒä¸Šä¸€å¸§æœå‘ï¼‰ã€‚
+    /// ç¬¬ä¸€äººç§°ä¸‹ç”± PlayerGroundState ç»Ÿä¸€ç™»è®°æˆ"ç›¸æœºçš„ yaw"ã€‚
+    /// </summary>
+    public void SetFacing(Quaternion facing)
+    {
+        _facing = facing;
+        _facingRegistered = true;
+    }
+
+    /// <summary>
+    /// å¸§æœ«ç»Ÿä¸€æäº¤ï¼šåˆå¹¶é‡åŠ›ä¸è½¬å‘ï¼Œä¸€å¸§åªåšä¸€æ¬¡ controller.Moveã€‚
+    /// å¤šæ¬¡ Move ä¼šé‡å¤åšç¢°æ’æ£€æµ‹ï¼Œæ—¢æµªè´¹åˆå¯èƒ½å› ä¸ºç©¿é€æ£€æµ‹äº§ç”ŸæŠ–åŠ¨ã€‚
     /// </summary>
     public void Apply(float deltaTime)
     {
@@ -66,8 +85,8 @@ public class PlayerMotor
 
         bool grounded = _controller.isGrounded;
 
-        // ÖØÁ¦ÊôÓÚÎïÀíÔ¼Êø£¬²»ÊÜÈÎºÎ×´Ì¬ÃÅ¿Ø ¡ª¡ª ¿ÕÖĞ/µØÃæ/ÊÜ»÷/Õ½¶·¶¼ÒªÏÂÂä¡£
-        // ×ÅµØÊ±¸øÒ»¸öĞ¡µÄÏòÏÂËÙ¶ÈÌùµØ£¬±ÜÃâÏÂÆÂÊ±½ÇÉ«µ¯Æğ¡£
+        // é‡åŠ›ä¸è´´åœ°æ˜¯ç‰©ç†çº¦æŸï¼Œä¸å±äºè§’è‰²åŠ¨ä½œï¼Œä»»ä½•çŠ¶æ€éƒ½é—¨ä¸ä½å®ƒ â€”â€” è·³è·ƒ/å—å‡»/è¢«æ§éƒ½è¦å¾€ä¸‹æ‰ã€‚
+        // ç€åœ°æ—¶ç»™ä¸€ä¸ªå°çš„å‘ä¸‹é€Ÿåº¦åšå¸é™„ï¼Œå¦åˆ™ä¸‹å¡æ—¶è§’è‰²ä¼šé£˜ã€‚
         if (grounded && _verticalVelocity < 0f)
             _verticalVelocity = -2f;
 
@@ -78,17 +97,14 @@ public class PlayerMotor
 
         _controller.Move(velocity * deltaTime);
 
-        // Move Ö®ºó isGrounded ²ÅÊÇ±¾Ö¡µÄÕæÊµÖµ
+        // Move ä¹‹å isGrounded æ‰æ˜¯æœ¬å¸§çš„çœŸå®å€¼
         IsGrounded = _controller.isGrounded;
 
-        // ³¯Ïò£ºÖ»ÓĞ±¾Ö¡ÕæµÄµÇ¼ÇÁË·ÇÁãËÙ¶È²Å×ªÏò
-        if (_registered && _planarVelocity.sqrMagnitude > 0.0001f)
+        // è½¬å‘åªåœ¨æœ¬å¸§æœ‰äººç™»è®°æ—¶å‘ç”Ÿï¼ˆopt-inï¼‰
+        if (_facingRegistered && _self != null)
         {
-            Vector3 dir = _planarVelocity.normalized;
-            FacingDir = dir;
-
-            Quaternion target = Quaternion.LookRotation(dir);
-            _self.rotation = Quaternion.Slerp(_self.rotation, target, _turnSpeed * deltaTime);
+            _self.rotation = Quaternion.Slerp(_self.rotation, _facing, _turnSpeed * deltaTime);
+            FacingDir = _facing * Vector3.forward;
         }
     }
 }

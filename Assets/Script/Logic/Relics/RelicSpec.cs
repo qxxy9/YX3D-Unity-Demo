@@ -1,0 +1,149 @@
+// L1 逻辑层 · 遗物定义（纯 C#）
+//
+// 【三个字段对应三个时机，一个不多】
+// 见 yx3d/11-遗物与多角色架构.md §1.4。把三个时机混成一个接口，最典型的翻车是
+// "最大生命 +10"写成战斗钩子 —— 第一场 +10、第二场再 +10，玩家看到血条每打一场长一截，
+// 而代码里读不出任何问题。所以这里的形状是"三个槽"，填哪个槽就等于声明"我在哪个时机跑"：
+//
+//   时机     | 槽位          | 跑几次           | 典型遗物
+//   ---------|---------------|------------------|---------------------------
+//   开局装配 | Setup         | 整局一次          | 最大生命 +12 / 每回合能量 +1
+//   每场战斗 | CombatHooks   | 每场一次（第一回合清甲之后、抽牌之前）| 战斗开始获得 6 护甲
+//   一次伤害 | DamageHooks   | 每次伤害          | 你造成的伤害 +25% / 受击反伤
+//
+// 【为什么后两个是 Func<...[]> 而不是现成的数组】
+// 这是 11 号文档 §3.3 那条铁律的**类型级落点**：
+//   "遗物是数据（Run 层），钩子是实例（Combat 层）。钩子里几乎一定有计数器。"
+// 如果这里存的是 `ICombatHook[]` 现成实例，那它就是**整个 RunContext 生命周期内唯一的那一份**，
+// 计数器会带进下一场战斗 —— 表现是"第一场触发两次，之后再也不触发"，而且不报错。
+// 存成工厂之后，"每场新实例"不再依赖谁记得去 new，而是**没有别的拿法**。
+//
+// 【Setup 为什么是实例数组就行】
+// 它整局只跑一次（在 RunContext.RecalculateStats 里），且必须是纯函数（拿到值返回新值），
+// 带计数器的开局修正本身就没有意义。
+
+using System;
+using System.Collections.Generic;
+
+namespace Yx3d.Logic
+{
+    public sealed class RelicSpec
+    {
+        public const string IdPrefix = "relic_";
+
+        public readonly string Id;
+        public readonly string DisplayName;
+
+        /// <summary>一句话说明，给 HUD / 将来的遗物栏用。不要写"效果见代码"。</summary>
+        public readonly string Description;
+
+        /// <summary>
+        /// 不可移除（角色特性就是这一类：`IsIntrinsic = true` 的遗物）。
+        /// 现在没有"失去遗物"的机制，所以它只影响 UI 与将来的移除校验。
+        /// </summary>
+        public readonly bool IsIntrinsic;
+
+        /// <summary>开局修正。整局应用一次，纯函数。</summary>
+        public IRunSetupModifier[] Setup;
+
+        /// <summary>每场战斗一次的钩子工厂。**必须是工厂** —— 理由见文件头。</summary>
+        public Func<ICombatHook[]> CombatHooks;
+
+        /// <summary>每次伤害的钩子工厂。**必须是工厂**，同上。</summary>
+        public Func<IDamageHook[]> DamageHooks;
+
+        public RelicSpec(string id, string displayName, string description, bool isIntrinsic = false)
+        {
+            if (string.IsNullOrEmpty(id)) throw new ArgumentException("遗物必须有 id", "id");
+            if (id.Trim().Length != id.Length)
+            {
+                throw new ArgumentException("遗物 id 首尾不许有空白：'" + id + "'", "id");
+            }
+            if (string.IsNullOrEmpty(displayName))
+            {
+                throw new ArgumentException("遗物必须有显示名：" + id, "displayName");
+            }
+
+            Id = id;
+            DisplayName = displayName;
+            Description = description ?? string.Empty;
+            IsIntrinsic = isIntrinsic;
+        }
+
+        /// <summary>这件遗物在战斗侧有没有活干（没有就是纯开局型）。</summary>
+        public bool HasCombatSide
+        {
+            get { return CombatHooks != null || DamageHooks != null; }
+        }
+
+        // ——— 工厂的三个安全取用口 ———
+        // 返回空数组而不是 null：调用方（CombatLoadout）不必判空，
+        // 而"没填"与"填了空"在行为上本来就该一样。
+
+        public ICombatHook[] CreateCombatHooks()
+        {
+            return CombatHooks != null ? CombatHooks() : EmptyCombatHooks;
+        }
+
+        public IDamageHook[] CreateDamageHooks()
+        {
+            return DamageHooks != null ? DamageHooks() : EmptyDamageHooks;
+        }
+
+        public IRunSetupModifier[] SetupOrEmpty
+        {
+            get { return Setup ?? EmptySetup; }
+        }
+
+        private static readonly ICombatHook[] EmptyCombatHooks = new ICombatHook[0];
+        private static readonly IDamageHook[] EmptyDamageHooks = new IDamageHook[0];
+        private static readonly IRunSetupModifier[] EmptySetup = new IRunSetupModifier[0];
+    }
+
+    public interface IRelicCatalog
+    {
+        bool TryGet(string id, out RelicSpec spec);
+
+        IReadOnlyList<RelicSpec> All { get; }
+    }
+
+    /// <summary>
+    /// 遗物表。生产环境可以换成 SO/配置表烘出来的实现，本类只是代码内置的那一份。
+    ///
+    /// 【Add 里做校验，而不是"用的时候再说"】重复 id 是最容易犯又最难查的错：
+    /// 两个定义同 id 时，拾取哪一份取决于遍历顺序 —— 玩家看到的效果随机，
+    /// 而表里两行都写得很正常。所以在装载时就炸。
+    /// </summary>
+    public sealed class RelicCatalog : IRelicCatalog
+    {
+        private readonly Dictionary<string, RelicSpec> _byId = new Dictionary<string, RelicSpec>();
+        private readonly List<RelicSpec> _all = new List<RelicSpec>();
+
+        public IReadOnlyList<RelicSpec> All { get { return _all; } }
+
+        public int Count { get { return _all.Count; } }
+
+        public void Add(RelicSpec spec)
+        {
+            if (spec == null) throw new ArgumentNullException("spec");
+
+            RelicSpec existing;
+            if (_byId.TryGetValue(spec.Id, out existing))
+            {
+                throw new InvalidOperationException(
+                    "遗物 id 重复：" + spec.Id + "（已有的显示名 " + existing.DisplayName
+                    + "，新的是 " + spec.DisplayName + "）");
+            }
+
+            _byId.Add(spec.Id, spec);
+            _all.Add(spec);
+        }
+
+        public bool TryGet(string id, out RelicSpec spec)
+        {
+            spec = null;
+            if (string.IsNullOrEmpty(id)) return false;
+            return _byId.TryGetValue(id, out spec);
+        }
+    }
+}

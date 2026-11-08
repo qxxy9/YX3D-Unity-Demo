@@ -188,4 +188,114 @@ namespace Yx3d.Logic
             ChosenCardId = chosenCardId;
         }
     }
+
+    /// <summary>战斗中某个参战者获得能量（战斗牌效果 GainEnergy）。</summary>
+    public readonly struct EnergyGainedEvent : IGameEvent
+    {
+        public readonly string CombatantId;
+        public readonly int Amount;
+
+        public EnergyGainedEvent(string combatantId, int amount)
+        {
+            CombatantId = combatantId;
+            Amount = amount;
+        }
+    }
+
+    /// <summary>
+    /// 牌组里新增了一张牌（战斗奖励；将来的商店购买/事件赠卡也走它）。
+    /// DeckSize 是**加入之后**的张数 —— 断言"确实多了一张"不必再去别处查。
+    /// </summary>
+    public readonly struct CardGainedEvent : IGameEvent
+    {
+        public readonly string CardId;
+        public readonly int DeckSize;
+
+        public CardGainedEvent(string cardId, int deckSize)
+        {
+            CardId = cardId;
+            DeckSize = deckSize;
+        }
+    }
+
+    /// <summary>
+    /// 战斗手牌里新增了一张牌（局内发现）。
+    /// 刻意与 CardGainedEvent 分开：那个是"进了牌库、下一场还在"，这个是"只在这一场"。
+    /// HandSize 是**加入之后**的张数 —— 断言"确实多了一张"不必再去别处查。
+    /// </summary>
+    public readonly struct CardAddedToHandEvent : IGameEvent
+    {
+        public readonly string CardId;
+        public readonly int HandSize;
+
+        public CardAddedToHandEvent(string cardId, int handSize)
+        {
+            CardId = cardId;
+            HandSize = handSize;
+        }
+    }
+
+    /// <summary>牌组里第 DeckIndex 项由 FromId 换成了 ToId。</summary>
+    public readonly struct CardUpgradedEvent : IGameEvent
+    {
+        public readonly int DeckIndex;
+        public readonly string FromId;
+        public readonly string ToId;
+
+        public CardUpgradedEvent(int deckIndex, string fromId, string toId)
+        {
+            DeckIndex = deckIndex;
+            FromId = fromId;
+            ToId = toId;
+        }
+    }
+
+    /// <summary>
+    /// 升级没做成（牌组里没有可升级的牌）。
+    /// 单独一个事件而不是"什么都不发"：静默会让玩家以为卡了，也会让回归断言无从下手。
+    /// </summary>
+    public readonly struct UpgradeDeclinedEvent : IGameEvent
+    {
+        public readonly string Reason;
+
+        public UpgradeDeclinedEvent(string reason)
+        {
+            Reason = reason;
+        }
+    }
+
+    /// <summary>
+    /// 获得一件遗物（S25）。
+    /// OwnedCount 是**收下之后**的件数 —— 断言"确实多了一件"不必再去别处查。
+    ///
+    /// 【为什么不复用 CardGainedEvent】那张是牌（有费用、有去向、进牌库），
+    /// 遗物是跨整局生效的一件被动。表现层要给它们不同的文案与不同的落点，
+    /// 合成一个事件就得在这里加 `if (是个遗物)`，而那正是"enum 只当 key"要避免的。
+    /// </summary>
+    public readonly struct RelicGainedEvent : IGameEvent
+    {
+        public readonly string RelicId;
+        public readonly int OwnedCount;
+
+        public RelicGainedEvent(string relicId, int ownedCount)
+        {
+            RelicId = relicId;
+            OwnedCount = ownedCount;
+        }
+    }
+
+    /// <summary>
+    /// 这次没掉出遗物（池子已全持有 / 局内没装表）。
+    /// 与 UpgradeDeclinedEvent 同一条理由：**不许静默**。
+    /// 没有它，"开了一个宝箱但什么都没加"只能靠玩家自己怀疑。
+    /// </summary>
+    public readonly struct RelicDropDeclinedEvent : IGameEvent
+    {
+        public readonly string Reason;
+
+        public RelicDropDeclinedEvent(string reason)
+        {
+            Reason = reason;
+        }
+    }
 }

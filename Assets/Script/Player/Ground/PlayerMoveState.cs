@@ -13,5 +13,17 @@ public class PlayerMoveState : PlayerGroundState
     {
     }
 
-    protected override Vector3 PlanarVelocity => player.Data.MoveAxis * player.Data.MoveSpeed;
+    /// <summary>
+    /// 相机相对移动：按 W 是"往视线正前方走"，不是"往世界 +Z 走"。
+    /// 这是第一人称的必要条件 —— 否则转过头以后 WASD 的方向就错了。
+    /// 只取 yaw，不带 pitch：抬头时不能往天上走。
+    /// </summary>
+    protected override Vector3 PlanarVelocity
+    {
+        get
+        {
+            Quaternion yawOnly = Quaternion.Euler(0f, player.Data.CameraYaw, 0f);
+            return yawOnly * player.Data.MoveAxis * player.Data.MoveSpeed;
+        }
+    }
 }
