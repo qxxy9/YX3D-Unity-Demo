@@ -60,6 +60,16 @@ namespace Yx3d.Headless
             ScenarioAD_GoldCurve();
             ScenarioAE_Shop();
             ScenarioAF_ShopPlacement();
+            ScenarioAJ_NightMode();
+            ScenarioAL_BlockedRefill();
+            ScenarioCZ_CursedRelics();
+            ScenarioRS_ResumeStand();
+            ScenarioCL_Characters();
+            ScenarioAQ_NightSave();
+            ScenarioAR_Act2Content();
+            ScenarioBA_AutoCombat();
+            ScenarioBB_ConditionalPreview();
+            ScenarioCN_ExpandedPools();
             ScenarioR_CombatArena();
 
             Console.WriteLine();
@@ -871,14 +881,19 @@ namespace Yx3d.Headless
                               + "，已选=" + (chosen ?? "(无)"));
 
             Assert(modalOpened, "H1 走进事件节点应弹出 CardChoice 模态");
-            Assert(optionCount == 2, "H2 应摊开 2 张选项卡（实际 " + optionCount + "）");
+            // 【S72】休息处有三个选项了：休息（20 金）/ 磨砺（6 血）/ 离开。
+            // 两个都要付东西，所以必须留一个"两样都不想给"的出口。
+            Assert(optionCount == 3, "H2 应摊开 3 张选项卡（实际 " + optionCount + "）");
             Assert(lockedWhileChoosing, "H3 选择期间应锁住移动");
             Assert(stillWaiting, "H4 不打出任何一张，模态就必须一直等（不能自己超时）");
             Assert(sawOffered, "H5 应产出 ChoiceOffered");
             Assert(sawResolved && chosen == CardIds.Rest, "H6 应产出 ChoiceResolved(rest)");
             Assert(sawHealed, "H7 应产出 Healed（回血事件）");
-            Assert(flow.Run.PlayerHp == 52, "H8 打出「休息」应回血 12（40 → 52，实际 "
-                                            + flow.Run.PlayerHp + "）");
+            // 【S71】不再写死 12：回血量是内容层的可调值（RestHeal），
+            // 这条断言要钉的是"结算出来的就是定义的那个数"，不是"它必须是 12"。
+            Assert(flow.Run.PlayerHp == 40 + PrototypeContent.RestHeal,
+                   "H8 打出「休息」应回血 " + PrototypeContent.RestHeal + "（40 → "
+                   + (40 + PrototypeContent.RestHeal) + "，实际 " + flow.Run.PlayerHp + "）");
             Assert(!flow.Modes.HasModal, "H9 选完模态应弹出");
             Assert(!flow.ShouldLockMovement, "H10 选完应解锁移动");
             Assert(flow.Run.IsNodeResolved(NodeIds.RestSiteNode), "H11 节点应被标记为已消耗");
@@ -1467,8 +1482,16 @@ namespace Yx3d.Headless
             Assert(dmgEvents == 2, "K39 应产出两条伤害事件（实际 " + dmgEvents + "）");
 
             // ——— K-40：新效果种类 GainEnergy ———
+            // 【S57】牌组放满 7 张：原来只有 1 张蓄势，打出后牌库与弃牌堆全空，
+            // "抽 1 张"只能把它自己洗回来才抽得到 —— K42 靠这个 bug 才通过。
+            // 现在起手抽 5 张、牌库还剩 2 张，"抽 1 张"是真的从牌库抽。
             EncounterSpec one = new EncounterSpec("one_dummy", 60, 5,
-                new List<string> { CardIds.Charge },
+                new List<string>
+                {
+                    CardIds.Charge,
+                    CardIds.Strike, CardIds.Strike, CardIds.Strike,
+                    CardIds.Strike, CardIds.Strike, CardIds.Strike,
+                },
                 new List<EnemySpec>
                 {
                     new EnemySpec("dummy_a", "木桩", 30, new List<string> { CardIds.SlimeAttack }),
@@ -1479,9 +1502,33 @@ namespace Yx3d.Headless
             st2.BeginCombat(start2);
             st2.BeginPlayerTurn(start2);
 
+            // 起手抽 5 张不一定抽到蓄势 —— 不在就把它从牌库挪到手上，
+            // 让后面的断言只测"打出 -1、抽 +1"，不被开局随机性干扰。
+            CardInstance chargeCard = null;
+            for (int i = 0; i < st2.Hand.Count; i++)
+            {
+                if (st2.Hand[i].DefId == CardIds.Charge) { chargeCard = st2.Hand[i]; break; }
+            }
+
+            if (chargeCard == null)
+            {
+                for (int i = 0; i < st2.DrawPile.Count; i++)
+                {
+                    if (st2.DrawPile[i].DefId != CardIds.Charge) continue;
+
+                    chargeCard = st2.DrawPile[i];
+                    st2.DrawPile.RemoveAt(i);
+                    st2.AddToHand(chargeCard);
+                    break;
+                }
+            }
+
+            Assert(chargeCard != null, "K40a 手牌里能找到蓄势（后面两条的前提）");
+
             int energyBefore = st2.Energy;
             int handBefore = st2.Hand.Count;
-            EventSink chargeLog = resolver.ResolvePlayCard(st2, st2.Hand[0], null);
+
+            EventSink chargeLog = resolver.ResolvePlayCard(st2, chargeCard, null);
 
             bool sawEnergy = false;
             for (int i = 0; i < chargeLog.Count; i++)
@@ -1734,6 +1781,12 @@ namespace Yx3d.Headless
             flow.Run.PlayerHp = PrototypeContent.PlayerMaxHp;
             flow.Run.Seed = seed;
 
+            // 【S72】开局金币必须和 GameFlowHost 一个口径。
+            // 事件的选项现在带价签（休息 20 金），而"付不起的选项不会出现在面板上"——
+            // 测试环境里金币是 0 的话，休息处会变成一个只剩「磨砺」和「离开」的节点，
+            // 于是所有"打出休息"的断言都会静默失效（不是报错，是根本没东西可打）。
+            flow.Run.Gold = PrototypeContent.StartingGold;
+
             flow.Relics = PrototypeContent.BuildRelics();
             flow.Run.RelicCatalog = flow.Relics;
 
@@ -1857,7 +1910,8 @@ namespace Yx3d.Headless
             DrainModal(fixedFlow);
 
             Console.WriteLine("  问号事件打出「休息」：HP " + hpLow + " → " + fixedFlow.Run.PlayerHp);
-            Assert(fixedFlow.Run.PlayerHp == hpLow + 12, "L18 「休息」的效果应真的结算（+12）");
+            Assert(fixedFlow.Run.PlayerHp == hpLow + PrototypeContent.RestHeal,
+                   "L18 「休息」的效果应真的结算（+" + PrototypeContent.RestHeal + "）");
             Assert(fixedFlow.Run.IsNodeResolved(NodeIds.ShrineNode), "L19 问号节点同样要被标记为已消耗");
 
             // ——— L-20：局内发现（战斗中打出「翻检」→ 选一张进**本场手牌**）———
@@ -3199,12 +3253,13 @@ namespace Yx3d.Headless
             // 【为什么要重查一遍】生成器内部已经跑过 NodeLayout.Check，但那是**它自己**的判断。
             // 这里从外部按 id/坐标重新分组再数一遍 —— 如果两边的口径哪天分叉，
             // 这一条会先红，而不是等玩家卡在关里。
-            int badRowSize = 0, badGate = 0, badBlocked = 0, badEvent = 0, noRest = 0;
+            int badRowSize = 0, badGate = 0, badBlocked = 0, badEscapeQuota = 0, noRest = 0;
             int dudId = 0;
 
             for (int s = 0; s < Seeds; s++)
             {
                 List<MapNodeSpec> nodes = NodeMapGenerator.Build(7000 + s);
+                int rowsWithEscape = 0;
 
                 List<NodeRow> rows = NodeRowMath.Group(nodes);
                 if (rows.Count != NodeMapGenerator.Rows) badRowSize++;
@@ -3228,9 +3283,14 @@ namespace Yx3d.Headless
                         {
                             if (nodes[rows[r].Indices[k]].Kind == MapNodeKind.Event) events++;
                         }
-                        if (events == 0) badEvent++;
+
+                        // 【S72 口径变了】不再"每排都必须有出口" —— 可绕是**有限配额**。
+                        // 这里统计"有出口的排数"，之后断言它恰好等于配额。
+                        if (events > 0) rowsWithEscape++;
                     }
                 }
+
+                if (rowsWithEscape != NodeMapGenerator.SkippableRows) badEscapeQuota++;
 
                 HashSet<string> ids = new HashSet<string>();
                 int bossCount = 0;
@@ -3251,7 +3311,9 @@ namespace Yx3d.Headless
             Assert(dudId == 0, "T3b 节点 id 不许重复（实测重复 " + dudId + " 次）—— 消耗记账按 id，撞号会让一排永远关不掉");
             Assert(badBlocked == 0, "T4 普通排最多一个 ×（实测有 " + badBlocked + " 排违反）");
             Assert(badGate == 0, "T4b 守门排必须恰好在最后一排、两端各一个 ×、中间是活口（实测 " + badGate + " 处违反）");
-            Assert(badEvent == 0, "T5 每个普通排至少留一个事件节点（实测有 " + badEvent + " 排三个全是敌人）—— 否则那一排只有\"挨打\"一个选项");
+            Assert(badEscapeQuota == 0,
+                   "T5 ★每张图恰好 " + NodeMapGenerator.SkippableRows + " 排留出口（其余排必须打过去）—— 实测有 "
+                   + badEscapeQuota + " 张图不符合（可绕排成了无限资源，一局可以一场不打）");
             Assert(noRest == 0, "T5b 每张图至少一个休息处（实测有 " + noRest + " 张没有）—— 没有回血点的局打不过 boss");
 
             // ——— T6：生成器不会静默返回坏表 ———
@@ -3341,7 +3403,7 @@ namespace Yx3d.Headless
                 List<MapNodeSpec> nodes = NodeMapGenerator.Build(3000 + s);
                 for (int i = 0; i < nodes.Count; i++)
                 {
-                    if (nodes[i].Kind == MapNodeKind.Enemy)
+                    if (MapNodeSpec.IsCombat(nodes[i].Kind))
                     {
                         EncounterSpec enc;
                         if (!encounters.TryGet(nodes[i].EncounterId, out enc))
@@ -3365,6 +3427,58 @@ namespace Yx3d.Headless
             Assert(unknownEncounter == 0, "T8 每个敌人节点引用的遭遇都必须在目录里（未知 " + unknownEncounter
                    + " 处" + (firstUnknown.Length > 0 ? "，首个：" + firstUnknown : "") + "）");
             Assert(unknownEvent == 0, "T8b 每个事件节点引用的事件定义都必须在目录里（未知 " + unknownEvent + " 处）");
+
+            // ——— T9：同一场遭遇在一局里最多出现 2 次 ———
+            //
+            // 【钉的是什么】PickEnemy 以前每次独立随机、没有记忆：同一场遭遇一局能出现三四次
+            // （玩家原话"怎么老是你"）。现在把本局用过的排除掉再抽。
+            //
+            // 【为什么不是"一局内绝不重复"】第 1 层的遭遇槽有 4~5 个，池里只有 3 种 ——
+            // 物理上必然重复。而且 EnsureEventInRow 还会把其中一个槽改成事件，
+            // 于是"最终的 3 个敌人节点里出现 2 次 pack"是正常结果，不是去重坏了。
+            // 所以钉住的是**上限**：任何一场遭遇一局最多 2 次（5 个槽 ÷ 3 种 = 2）。
+            // 去重被删掉时这个数会立刻变成 3~4，这条会红。
+            int manyRuns = 0;
+            string manyDetail = "";
+
+            for (int s = 0; s < Seeds; s++)
+            {
+                List<MapNodeSpec> ms = NodeMapGenerator.Build(7200 + s);
+                string worstEnc = null;
+                int worstCount = 0;
+
+                for (int i2 = 0; i2 < ms.Count; i2++)
+                {
+                    MapNodeSpec spec = ms[i2];
+                    if (!MapNodeSpec.IsCombat(spec.Kind)) continue;
+                    if (string.IsNullOrEmpty(spec.EncounterId)) continue;
+
+                    int n = 0;
+                    for (int k = 0; k < ms.Count; k++)
+                    {
+                        if (!MapNodeSpec.IsCombat(ms[k].Kind)) continue;
+                        if (ms[k].EncounterId == spec.EncounterId) n++;
+                    }
+
+                    if (n > worstCount) { worstCount = n; worstEnc = spec.EncounterId; }
+                }
+
+                // 【S72】敌人节点从 ~9 个涨到 ~15 个（5 排必须有战斗），池子撑不住"最多 2 次"。
+                // 上限跟着节点数走：3 次仍然保证"同一张脸不会占满整局"。
+                if (worstCount > 3)
+                {
+                    manyRuns++;
+                    if (manyDetail.Length == 0)
+                    {
+                        manyDetail = "seed " + (7200 + s) + " 的 " + worstEnc + " 出现了 "
+                                     + worstCount + " 次";
+                    }
+                }
+            }
+
+            Assert(manyRuns == 0,
+                   "T9 ★同一场遭遇一局最多出现 3 次（去重生效；敌人节点变多后 2 次已不可能）"
+                   + (manyDetail.Length > 0 ? "　首个违规：" + manyDetail : ""));
 
             // ——— 念统计：这些数决定\"玩起来是不是每局都不一样\" ———
             Console.WriteLine();
@@ -3467,12 +3581,42 @@ namespace Yx3d.Headless
             return sb.ToString();
         }
 
+        /// <summary>从 "node_r7c" 取排号；不是这个格式（比如 boss 的 id）返回 -1。</summary>
+        private static int RowNumberOf(string id)
+        {
+            if (string.IsNullOrEmpty(id) || !id.StartsWith("node_r")) return -1;
+            int row = 0;
+            for (int i = 6; i < id.Length; i++)
+            {
+                char c = id[i];
+                if (c < '0' || c > '9') break;
+                row = row * 10 + (c - '0');
+            }
+            return row;
+        }
+
+        /// <summary>这一排里有没有事件节点。排号无效时返回 true（宁可放过，不误报）。</summary>
+        private static bool RowHasEvent(List<MapNodeSpec> nodes, int row)
+        {
+            if (row < 1) return true;
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                if (nodes[i].Kind == MapNodeKind.Event && RowNumberOf(nodes[i].Id) == row) return true;
+            }
+            return false;
+        }
+
         private static string ShortLabel(MapNodeSpec n)
         {
             switch (n.Kind)
             {
                 case MapNodeKind.Blocked: return "×";
                 case MapNodeKind.Enemy: return EncounterShort(n.EncounterId);
+                // S61：精英与 boss 在"地图打印"里各有一个自己的记号 ——
+                // 落到 default 会被印成事件（"问"），排查时最难发现。
+                case MapNodeKind.Elite: return "精";
+                case MapNodeKind.Boss: return "王";
+                case MapNodeKind.Shop: return "商";
                 default: return EventShort(n.EventDefId);
             }
         }
@@ -3625,8 +3769,10 @@ namespace Yx3d.Headless
             int staged = 0;
             for (int i = 0; i < nodes.Count; i++)
             {
-                if (nodes[i].Kind != MapNodeKind.Enemy) continue;
-                if (PrototypeContent.ArenaForNode(nodes[i].Id) != null) staged++;
+                // 【S61】boss 不再是 Enemy —— 用 IsCombat 而不是 kind == Enemy，
+                // 否则这条会因为"boss 被排除掉了"而从 1 变成 0（假红）。
+                if (!MapNodeSpec.IsCombat(nodes[i].Kind)) continue;
+                if (PrototypeContent.ArenaForNode(nodes[i].Id, 1) != null) staged++;
             }
 
             Console.WriteLine("  敌人节点 " + staged + " / 3 场接到战场地");
@@ -4087,6 +4233,22 @@ namespace Yx3d.Headless
                 Assert(aligned, "U1 状态表与 StatusKind 逐项对得上（加枚举忘了加表会当场炸，不是静默失效）");
                 Assert(StatusCatalog.NameOf(StatusKind.Deferred) == "延迟伤害",
                        "U1b 显示名也从表里取（表现层不再维护第二份中文名）");
+
+                // U1c：每种状态都必须有说明 —— 状态 chip 的悬停提示、以后的图鉴都读这一行。
+                // 空描述不会报错，只会在界面上显示「（这个状态还没有写说明）」。
+                string blankStatus = null;
+                for (int i = 0; i < all.Length; i++)
+                {
+                    StatusSpec probe = StatusCatalog.Get((StatusKind)all.GetValue(i));
+                    if (string.IsNullOrWhiteSpace(probe.DisplayName)
+                        || string.IsNullOrWhiteSpace(probe.Description))
+                    {
+                        blankStatus = probe.Kind.ToString();
+                        break;
+                    }
+                }
+                Assert(blankStatus == null,
+                       "U1c 每种状态都有显示名与说明（悬停提示读这里）—— 缺的是 " + blankStatus);
             }
 
             // ——— U2：衰减规则来自表，不是散在代码里的 if ———
@@ -4187,15 +4349,22 @@ namespace Yx3d.Headless
                 Assert(now == 5 && b.Hp == 45 && b.GetStatus(StatusKind.Deferred) == 5,
                        "U5 一半现在扣、一半记账（PostBlock 阶段：先吃护甲，剩下的才值得延迟）");
 
+                // 【S81 口径】挂上的那一刻不结账 —— 否则"延迟"和"即时"对玩家是同一件事。
                 StatusRuntime.OnTurnStart(null, s, b, svc);
-                Console.WriteLine("  下个回合开始：血 " + b.Hp + "，账上 " + b.GetStatus(StatusKind.Deferred));
+                Console.WriteLine("  挂上的那个回合：血 " + b.Hp + "，账上 " + b.GetStatus(StatusKind.Deferred));
+                Assert(b.Hp == 45 && b.GetStatus(StatusKind.Deferred) == 5,
+                       "U5b ★挂上的那个回合不结账（玩家要有一个真的能行动的回合）");
+
+                StatusRuntime.OnTurnStart(null, s, b, svc);
+                Console.WriteLine("  下一个回合开始：血 " + b.Hp + "，账上 " + b.GetStatus(StatusKind.Deferred));
                 Assert(b.Hp == 40 && b.GetStatus(StatusKind.Deferred) == 0,
-                       "U5b 回合开始一次性结清，结完清零（先清零再扣血，避免事件回调里重复结算）");
+                       "U5b2 下一个回合开始一次性结清，结完清零（先清零再扣血，避免事件回调里重复结算）");
 
                 // 结账时挂上易伤也不该多扣 —— 这个数在记账那一刻已经算完了
                 b.AddStatus(StatusKind.Vulnerable, 1);
                 b.AddStatus(StatusKind.Deferred, 5);
-                StatusRuntime.OnTurnStart(null, s, b, svc);
+                StatusRuntime.OnTurnStart(null, s, b, svc);      // 挂上：跳过
+                StatusRuntime.OnTurnStart(null, s, b, svc);      // 到期：结账
                 Assert(b.Hp == 35, "U5c 到期结账不再过乘区（ApplyDirect）：易伤也在场，但仍是 5 点");
             }
 
@@ -4246,10 +4415,19 @@ namespace Yx3d.Headless
                 st.Player.AddStatus(StatusKind.Deferred, 7);
 
                 EventSink s = new EventSink();
-                st.BeginPlayerTurn(s);
 
-                Console.WriteLine("  玩家 " + hp0 + " → " + st.Player.Hp + "（turn=" + st.Turn + "）");
-                Assert(st.Player.Hp == hp0 - 7, "U9 BeginPlayerTurn 里结清延迟伤害（清甲之后、抽牌之前）");
+                // 【S81】第一回合：只清标记；第二回合：结账。
+                st.BeginPlayerTurn(s);
+                Console.WriteLine("  第一次 BeginPlayerTurn：玩家 " + hp0 + " → " + st.Player.Hp
+                                  + "（turn=" + st.Turn + "）");
+                Assert(st.Player.Hp == hp0 && st.Player.GetStatus(StatusKind.Deferred) == 7,
+                       "U9 ★BeginPlayerTurn 的第一回合不结延迟伤害 —— boss 刚挂上就掉血等于没有延迟");
+
+                st.Player.Block = 0;      // 模拟玩家打完这一回合（护甲在回合开始被清，这里手动归零避免干扰）
+                st.BeginPlayerTurn(s);
+                Console.WriteLine("  第二次 BeginPlayerTurn：玩家 " + st.Player.Hp + "（turn=" + st.Turn + "）");
+                Assert(st.Player.Hp == hp0 - 7,
+                       "U9b 延迟伤害在下一回合开始结清（清甲之后、抽牌之前）");
             }
 
             // ——— U10：敌人也会在自己的回合开始结账，且结完就不再出手 ———
@@ -4263,17 +4441,23 @@ namespace Yx3d.Headless
                 enemy.Hp = 5;
                 enemy.AddStatus(StatusKind.Deferred, 5);
 
-                int playerHp0 = st.Player.Hp;
                 EventSink s = new EventSink();
-                st.RunEnemyTurn(s, resolver, lib);
+                st.RunEnemyTurn(s, resolver, lib);          // 挂上的那一回合：不结账
+
+                Assert(!enemy.IsDead && enemy.GetStatus(StatusKind.Deferred) == 5,
+                       "U10 ★敌人自己的延迟伤害也要等下一次自己的回合（和玩家同一条规则）");
+
+                int playerHp1 = st.Player.Hp;
+                EventSink s2 = new EventSink();
+                st.RunEnemyTurn(s2, resolver, lib);         // 下一个回合：结账
 
                 bool diedEvent = false;
-                for (int i = 0; i < s.Log.Count; i++) if (s.Log[i] is EnemyDiedEvent) diedEvent = true;
+                for (int i = 0; i < s2.Log.Count; i++) if (s2.Log[i] is EnemyDiedEvent) diedEvent = true;
 
                 Console.WriteLine("  敌人 5 血背 5 点延迟 → 血 " + enemy.Hp
-                                  + "；玩家 " + playerHp0 + " → " + st.Player.Hp);
-                Assert(enemy.IsDead && diedEvent, "U10 敌人在出手前被自己的延迟伤害打死，死亡事件照发");
-                Assert(st.Player.Hp == playerHp0, "U10b 已经该倒下的敌人不会再打你一下 —— 结账在出手之前");
+                                  + "；玩家 " + playerHp1 + " → " + st.Player.Hp);
+                Assert(enemy.IsDead && diedEvent, "U10b 敌人在出手前被自己的延迟伤害打死，死亡事件照发");
+                Assert(st.Player.Hp == playerHp1, "U10c 已经该倒下的敌人不会再打你一下 —— 结账在出手之前");
             }
         }
 
@@ -4600,25 +4784,38 @@ namespace Yx3d.Headless
                        + back);
             }
 
-            // ——— W13：荆棘反伤 ———
+            // ——— W13：荆棘反伤（遗物只负责"开场给层数"，判定只有状态那一条规则） ———
             GameFlow flow2 = BuildFlow(seed: 22);
             CombatManager m2 = EnterCombat(flow2, RelicIds.ThornCharm);
             CombatState st2 = m2 != null ? m2.State : null;
             if (st2 != null)
             {
+                Assert(st2.Player.GetStatus(StatusKind.Thorns) == 3,
+                       "W13a ★荆棘护符 = 开场 3 层荆棘状态（不是往伤害管线里塞钩子）—— 实测 "
+                       + st2.Player.GetStatus(StatusKind.Thorns) + " 层");
+
                 CombatantState foe2 = st2.FirstLivingEnemy();
                 int foeHp2 = foe2.Hp;
-                int playerHp2 = st2.Player.Hp;
                 int dealt2 = st2.Damage.Apply(foe2, st2.Player, 5, new EventSink(), "w13", st2);
                 Assert(dealt2 == 5 && foe2.Hp == foeHp2 - 3,
-                       "W13 ★荆棘护符：敌人打 5 点，自己掉 3 点（反伤走 ApplyDirect，不再过乘区）—— 敌人 "
+                       "W13b ★荆棘：敌人打 5 点，自己掉 3 点（反伤直接扣血，不再过乘区）—— 敌人 "
                        + foeHp2 + " → " + foe2.Hp);
 
                 int foeHp3 = foe2.Hp;
-                st2.Damage.Apply(st2.Player, foe2, 4, new EventSink(), "w13b", st2);
+                st2.Damage.Apply(st2.Player, foe2, 4, new EventSink(), "w13c", st2);
                 Assert(foe2.Hp == foeHp3 - 4,
-                       "W13b 玩家打敌人**不**触发反伤（反伤只对「打我的那一方」生效）—— 实测掉 "
+                       "W13c 玩家打敌人**不**触发自己的荆棘（只对「打我的那一方」生效）—— 实测掉 "
                        + (foeHp3 - foe2.Hp) + " 点");
+
+                // ★ 最容易被误解的一条：护甲全挡住也要扎手。
+                // 判定用 Requested（挨了几下）而不是 Dealt（掉了多少血），
+                // 否则"堆满甲"直接变成荆棘的完全免疫 —— 那玩家学会的就不是取舍，而是一个漏洞。
+                int foeHp4 = foe2.Hp;
+                st2.Player.Block = 99;
+                int blocked = st2.Damage.Apply(foe2, st2.Player, 6, new EventSink(), "w13d", st2);
+                Assert(blocked == 0 && foe2.Hp == foeHp4 - 3,
+                       "W13d ★荆棘：6 点伤害被护甲全挡住（实际扣 0）也要反伤 3 —— 实测扣 "
+                       + blocked + "，敌人 " + foeHp4 + " → " + foe2.Hp);
             }
 
             // ——— W14：钩子实例每场新建 ———
@@ -4692,12 +4889,122 @@ namespace Yx3d.Headless
 
             Assert(deterministic, "W19a 同一个 seed 开出的遗物完全相同（可复现）");
             Assert(varies, "W19b 不同 seed 会开出不同的组合（每局不同，不是写死两张）");
+
+            // ——— W20~W22：S62 新增的 6 件遗物 ———
+            //
+            // 【为什么这批要单独钉】8 → 14 件里有两件用了**新钩子**（削弱 / 成长），
+            // 一件用了**此前没有任何用户的乘区属性**（最大生命 ×110%）。
+            // 这三样都属于"不生效也不会报错"的那一类：加漏一处判断（比如 hasCombat 的或运算），
+            // 表现就是"这件遗物这局没反应"，而且只在恰好抽到它时出现。
+            IReadOnlyList<RelicSpec> allRelics = catalog.All;
+            int badMeta = 0;
+            string badDetail = "";
+            HashSet<string> relicIds = new HashSet<string>();
+
+            for (int i = 0; i < allRelics.Count; i++)
+            {
+                RelicSpec w20spec = allRelics[i];
+                if (!relicIds.Add(w20spec.Id)) badMeta++;
+                if (string.IsNullOrEmpty(w20spec.DisplayName) || string.IsNullOrEmpty(w20spec.Description))
+                {
+                    badMeta++;
+                    if (badDetail.Length == 0) badDetail = "（" + w20spec.Id + " 缺名字或描述）";
+                }
+            }
+
+            // 【S92】14 → 17：新增的三件是"诅咒遗物"，不进随机掉落池（Droppable=false）。
+            // 【S113】17 → 18：夜行契约（黑夜模式的身份标识，HostDriven）。
+            // 件数在这里仍然要钉死 —— 它是"加遗物必须顺手检查元数据"的那道闸。
+            Assert(allRelics.Count == 18 && badMeta == 0,
+                   "W20 遗物目录 18 件、id 不重复、每件都有名字与描述（实测 " + allRelics.Count
+                   + " 件 / 问题 " + badMeta + " 处" + badDetail + "）");
+
+            // W21 两个新钩子真的在开场生效
+            GameFlow w21 = BuildFlow(seed: 911);
+            CombatManager w21m = EnterCombat(w21, RelicIds.CleftMask, RelicIds.WarDrum);
+            CombatState w21s = w21m != null ? w21m.State : null;
+
+            if (w21s != null && w21s.Enemies.Count > 0)
+            {
+                int enemyWeak = w21s.Enemies[0].GetStatus(StatusKind.Weak);
+                int playerStr = w21s.Player.GetStatus(StatusKind.Strength);
+
+                Assert(enemyWeak == 2 && playerStr == 2,
+                       "W21 ★战斗开始的两个新钩子生效（敌人虚弱 2 / 自身力量 2）—— 实测 "
+                       + enemyWeak + " / " + playerStr);
+            }
+
+            // W22 乘区属性真的在算，且**排在加区之后**
+            RunContext w22 = new RunContext();
+            w22.RelicCatalog = catalog;
+            w22.SetBaseStats(60, 3, 5);
+            w22.GrantRelic(RelicIds.PatchCloak);       // +18
+            w22.GrantRelic(RelicIds.LinenWrap);        // ×110%
+
+            RunContext w22b = new RunContext();
+            w22b.RelicCatalog = catalog;
+            w22b.SetBaseStats(60, 3, 5);
+            w22b.GrantRelic(RelicIds.LinenWrap);       // 只有乘区
+
+            Assert(w22.PlayerMaxHp == 85 && w22b.PlayerMaxHp == 66,
+                   "W22 ★最大生命 ×110% 走的是「先加后乘」（60+18 ⇒ 85，只有乘区 ⇒ 66）—— 实测 "
+                   + w22.PlayerMaxHp + " / " + w22b.PlayerMaxHp);
         }
 
         /// <summary>
         /// 装配遗物 → 进战斗 → 跑到玩家回合。场景 W 的公共脚手架。
         /// 走的是真实入口（CombatMode.Enter），所以它同时验证了"遗物是怎么被装进战斗的"。
         /// </summary>
+        /// <summary>
+        /// 打一张「空鸣」，返回敌人实际掉了多少血（S63）。
+        /// 手牌 = 空鸣 + <paramref name="extraHandCards"/> 张填充牌 —— 用来验证"手牌越少越疼"。
+        /// </summary>
+        private static int DamageOfHollowRing(int seed, int extraHandCards)
+        {
+            GameFlow flow = BuildFlow(seed);
+            CombatManager m = EnterCombat(flow);
+            CombatState st = m != null ? m.State : null;
+            if (st == null || st.Enemies.Count == 0) return -1;
+
+            st.Hand.Clear();
+            st.Energy = 3;
+
+            CardInstance ring = new CardInstance(9501, CardIds.HollowRing);
+            st.AddToHand(ring);
+            for (int i = 0; i < extraHandCards; i++)
+                st.AddToHand(new CardInstance(9510 + i, CardIds.Press));
+
+            int before = st.Enemies[0].Hp;
+            string why;
+            if (!m.TryPlayCard(ring.Uid, null, out why)) return -2;
+
+            return before - st.Enemies[0].Hp;
+        }
+
+        /// <summary>
+        /// 用给定种子开一场、跑到玩家回合，返回起手牌的指纹（S66 · AV6）。
+        /// 起手 = 洗牌后的前 HandSize 张 —— 所以这个指纹等价于"洗牌结果"。
+        /// </summary>
+        private static string OpeningHand(GameFlow flow, EncounterSpec enc, int seed, List<string> deck)
+        {
+            if (enc == null) return "(没有遭遇)";
+
+            CombatState st = flow.Factory.Create(enc, seed, PrototypeContent.EnergyPerTurn,
+                                                 deck, PrototypeContent.HandSize,
+                                                 PrototypeContent.PlayerMaxHp);
+            EventSink sink = new EventSink();
+            st.BeginCombat(sink);
+            st.BeginPlayerTurn(sink);
+
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            for (int i = 0; i < st.Hand.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(st.Hand[i].DefId);
+            }
+            return sb.ToString();
+        }
+
         private static CombatManager EnterCombat(GameFlow flow, params string[] relicIds)
         {
             flow.Relics = PrototypeContent.BuildRelics();
@@ -4720,6 +5027,388 @@ namespace Yx3d.Headless
                 if (m != null && m.PlayerTurnActive) return m;
             }
             return flow.Combat.Manager;
+        }
+
+        /// <summary>
+        /// 指定遭遇进战斗（S114）。原来的 EnterCombat 把遭遇写死成 Slime ——
+        /// 加新怪物时它只能证明"黏液怪还能打"，证明不了"新遭遇能打起来"。
+        /// </summary>
+        private static CombatManager EnterCombatWith(GameFlow flow, string encounterId)
+        {
+            flow.Relics = PrototypeContent.BuildRelics();
+            flow.Run.RelicCatalog = flow.Relics;
+
+            flow.Modes.Post(ModeRequest.EnterMode(
+                GameModeId.Combat, "node", ModePriority.MapNode,
+                new CombatEntryPayload(NodeIds.EnemyNode, encounterId)));
+
+            for (int guard = 0; guard < 60; guard++)
+            {
+                flow.Modes.Step(1f / 60f);
+                flow.Modes.Commit();
+
+                CombatManager m = flow.Combat.Manager;
+                if (m != null && m.PlayerTurnActive) return m;
+            }
+            return flow.Combat.Manager;
+        }
+
+        // ══════════════════════════════════════════════════════════
+        //  场景 AR：第 2 层第二批内容（S114）
+        //
+        //  【为什么要专门测】内容层是"加数据就行"的那一层，也就最不容易被测试覆盖：
+        //  写错一个 id 不会编译失败，只会在玩家走过去的那一刻变成"这个节点没反应"。
+        //  这一组盯的就是那类错误 —— id 能不能解析、招式的卡在不在库里、遭遇里几只敌人。
+        // ══════════════════════════════════════════════════════════
+        private static void ScenarioAR_Act2Content()
+        {
+            Console.WriteLine("场景 AR：第二层新增敌人与事件");
+
+            ICardLibrary arLib = PrototypeContent.BuildLibrary();
+            IEnemyCatalog arEnemies = PrototypeContent.BuildEnemies();
+            IEncounterCatalog arEncounters = PrototypeContent.BuildEncounters(arEnemies);
+
+            // ——— AR1：两只新怪的血量与拍数 ———
+            EnemySpec arChanter, arShell;
+            bool arHasChanter = arEnemies.TryGet(EnemyIds.AshChanter, out arChanter);
+            bool arHasShell = arEnemies.TryGet(EnemyIds.CinderShell, out arShell);
+
+            Assert(arHasChanter && arChanter.Hp == 38 && arChanter.Deck.Count == 3,
+                   "AR1a 灰烬诵者：38 血、三拍（实测 "
+                   + (arHasChanter ? arChanter.Hp + " 血 / " + arChanter.Deck.Count + " 拍" : "查不到") + "）");
+
+            Assert(arHasShell && arShell.Hp == 44 && arShell.Deck.Count == 3,
+                   "AR1b 焦壳兽：44 血、三拍（实测 "
+                   + (arHasShell ? arShell.Hp + " 血 / " + arShell.Deck.Count + " 拍" : "查不到") + "）");
+
+            // ——— AR2：招式卡必须在库里 ———
+            // 敌招和玩家牌共用同一个 library。少注册一张，表现是"轮到它时什么都不做"。
+            string[] arMoves = new string[]
+            {
+                CardIds.ChanterWhisper, CardIds.ChanterStrip, CardIds.ChanterRobe,
+                CardIds.ShellCurl, CardIds.ShellGrind, CardIds.ShellSpray,
+            };
+
+            int arMissingMoves = 0;
+            for (int i = 0; i < arMoves.Length; i++)
+            {
+                CardSpec probe;
+                if (!arLib.TryGet(arMoves[i], out probe)) arMissingMoves++;
+            }
+            Assert(arMissingMoves == 0, "AR2 六张新招式都在卡库里（缺 " + arMissingMoves + " 张）");
+
+            // ——— AR3：四场新遭遇的敌人组成 ———
+            AssertEncounterShape(arEncounters, EncounterIds.ChanterSolo, 1, "AR3a 诵者单挑");
+            AssertEncounterShape(arEncounters, EncounterIds.ChanterMaw, 2, "AR3b 诵者 + 巨口");
+            AssertEncounterShape(arEncounters, EncounterIds.ShellSolo, 1, "AR3c 焦壳兽单挑");
+            AssertEncounterShape(arEncounters, EncounterIds.ShellChanter, 2, "AR3d 焦壳兽 + 诵者");
+
+            // ——— AR4：第二层池子里不许有一层的脸 ———
+            //
+            // S87 那条规则（"一层的敌人不要出现在二层"）没有类型系统兜着，
+            // 只能靠那张表本身。所以这里直接读它。
+            int arLeak = 0;
+            string[] arAct1 = new string[]
+            {
+                EncounterIds.Slime, EncounterIds.Pack, EncounterIds.SlimePair,
+                EncounterIds.PriestPack, "corrosion_pair", "curse_duo", "thorn_solo",
+            };
+
+            for (int i = 0; i < NodeMapGenerator.Act2Enemies.Length; i++)
+            {
+                for (int j = 0; j < arAct1.Length; j++)
+                {
+                    if (NodeMapGenerator.Act2Enemies[i] == arAct1[j]) arLeak++;
+                }
+            }
+            Assert(arLeak == 0, "AR4 第二层池子里没有第一层的遭遇（漏进来 " + arLeak + " 项）");
+
+            int arNewInPool = 0;
+            string[] arNewIds = new string[]
+            {
+                EncounterIds.ChanterSolo, EncounterIds.ChanterMaw,
+                EncounterIds.ShellSolo, EncounterIds.ShellChanter,
+            };
+            for (int i = 0; i < NodeMapGenerator.Act2Enemies.Length; i++)
+            {
+                for (int j = 0; j < arNewIds.Length; j++)
+                {
+                    if (NodeMapGenerator.Act2Enemies[i] == arNewIds[j]) arNewInPool++;
+                }
+            }
+            Assert(arNewInPool == 6,
+                   "AR5 四场新遭遇按权重进池（组合两份、单只一份 ⇒ 6 项，实测 " + arNewInPool + "）");
+
+            // ——— AR6：两个新事件，选项必须都能解析 ———
+            IEventNodeCatalog arEvents = PrototypeContent.BuildEventNodes();
+
+            AssertEventOptions(arEvents, arLib, EventNodeIds.ForgeMouth, 3, "AR6a 熔炉的嘴");
+            AssertEventOptions(arEvents, arLib, EventNodeIds.SlagScale, 2, "AR6b 熔渣的秤");
+
+            // ——— AR7：新事件都留了"什么都不做"的出口 ———
+            // 选项都要付血时尤其需要它 —— 否则这一格变成"必须交出点血才能走"。
+            AssertEventHasExit(arEvents, EventNodeIds.ForgeMouth, "AR7a 熔炉的嘴");
+            AssertEventHasExit(arEvents, EventNodeIds.SlagScale, "AR7b 熔渣的秤");
+
+            // ——— AR8：新遭遇真的能打起来 ———
+            //
+            // 前面全是"表对不对"，这一条是"点进去之后有没有人"：
+            // 遭遇解析失败不会报错，只会得到一场没有敌人的战斗。
+            GameFlow arFlow = BuildFlow(seed: 9401);
+            CombatManager arManager = EnterCombatWith(arFlow, EncounterIds.ChanterSolo);
+
+            int arEnemyCount = arManager != null && arManager.State != null
+                ? arManager.State.Enemies.Count : -1;
+            int arEnemyHp = arEnemyCount > 0 ? arManager.State.Enemies[0].Hp : -1;
+
+            Assert(arEnemyCount == 1 && arEnemyHp == 38,
+                   "AR8 诵者单挑真的起来了（敌人 " + arEnemyCount + " 个，血 " + arEnemyHp + "）");
+        }
+
+        private static void AssertEncounterShape(IEncounterCatalog catalog, string id, int enemyCount, string label)
+        {
+            EncounterSpec spec;
+            bool ok = catalog.TryGet(id, out spec) && spec.Enemies != null && spec.Enemies.Count == enemyCount;
+            Assert(ok, label + "：能解析、敌人 " + enemyCount + " 个（实测 "
+                   + (spec != null && spec.Enemies != null ? spec.Enemies.Count.ToString() : "查不到") + "）");
+        }
+
+        private static void AssertEventOptions(IEventNodeCatalog catalog, ICardLibrary lib,
+                                               string eventId, int optionCount, string label)
+        {
+            EventNodeSpec spec;
+            if (!catalog.TryGet(eventId, out spec) || spec.Options == null)
+            {
+                Assert(false, label + "：查不到事件");
+                return;
+            }
+
+            if (spec.Options.Count != optionCount)
+            {
+                Assert(false, label + "：选项应为 " + optionCount + " 个，实测 " + spec.Options.Count);
+                return;
+            }
+
+            int bad = 0;
+            for (int i = 0; i < spec.Options.Count; i++)
+            {
+                CardSpec card;
+                if (!lib.TryGet(spec.Options[i], out card)) bad++;
+            }
+            Assert(bad == 0, label + "：" + optionCount + " 个选项都能在卡库里解析（坏 " + bad + " 个）");
+        }
+
+        private static void AssertEventHasExit(IEventNodeCatalog catalog, string eventId, string label)
+        {
+            EventNodeSpec spec;
+            bool hasExit = false;
+            if (catalog.TryGet(eventId, out spec) && spec.Options != null)
+            {
+                for (int i = 0; i < spec.Options.Count; i++)
+                {
+                    if (spec.Options[i] == CardIds.LeaveChest) { hasExit = true; break; }
+                }
+            }
+            Assert(hasExit, label + "：留了「离开」出口");
+        }
+
+        // ══════════════════════════════════════════════════════════
+        //  场景 BA：自动对局 —— 新敌人到底打不打得过（S114）
+        //
+        //  【为什么需要它】"这个怪强不强"靠读数值判断不了：击甲、易伤、荆棘、
+        //  玩家牌序都会互相放大。一个有 15 秒成本的战斗，用人肉反复试是几十倍的时间。
+        //  这里用同一套简单策略（能打就打、没得打就结束回合）跑完整场，
+        //  输出回合数与剩余血量 —— 数据不一定等于手感，但能立刻抓出"必死"和"白给"。
+        // ══════════════════════════════════════════════════════════
+
+        private sealed class AutoResult
+        {
+            public bool Started;
+            public bool Finished;
+            public bool Won;
+            public int TurnEnds;
+            public int PlayerHp;
+            public int PlayerMaxHp;
+            public int EnemyHpLeft;
+            public int CardsPlayed;
+        }
+
+        /// <summary>
+        /// 自动打完一场。策略故意**很笨**：能打第一张就打 —— 它衡量的是"这副初始牌组
+        /// 在毫无规划的情况下能不能活下来"，而不是这个敌人的上限有多难。
+        /// </summary>
+        private static AutoResult RunAutoCombat(int seed, string encounterId)
+        {
+            AutoResult r = new AutoResult();
+
+            GameFlow flow = BuildFlow(seed);
+            CombatManager m = EnterCombatWith(flow, encounterId);
+            if (m == null || m.State == null) return r;
+
+            r.Started = true;
+
+            for (int guard = 0; guard < 6000; guard++)
+            {
+                flow.Tick(1f / 60f);
+                m = flow.Combat.Manager;
+                if (m == null || m.State == null) break;
+
+                if (m.IsOver)
+                {
+                    r.Finished = true;
+                    break;
+                }
+
+                // 战斗奖励 / 选牌待办都会压住回合，自动选掉才能继续推进。
+                if (flow.Choice.Active) { SimResolveChoice(flow); continue; }
+
+                if (!m.PlayerTurnActive) continue;
+
+                CardInstance pick = null;
+                for (int i = 0; i < m.State.Hand.Count; i++)
+                {
+                    string reason;
+                    if (m.CanPlay(m.State.Hand[i], out reason)) { pick = m.State.Hand[i]; break; }
+                }
+
+                if (pick == null)
+                {
+                    flow.Combat.Actions.RequestEndTurn("auto");
+                    r.TurnEnds++;
+                }
+                else
+                {
+                    flow.Combat.Actions.RequestPlayCard(pick.Uid, null, "auto");
+                    r.CardsPlayed++;
+                }
+            }
+
+            m = flow.Combat.Manager;
+            if (m != null && m.State != null)
+            {
+                r.PlayerHp = m.State.Player.Hp;
+                r.PlayerMaxHp = m.State.Player.MaxHp;
+                for (int i = 0; i < m.State.Enemies.Count; i++) r.EnemyHpLeft += m.State.Enemies[i].Hp;
+                r.Won = r.PlayerHp > 0 && r.EnemyHpLeft <= 0;
+            }
+
+            return r;
+        }
+
+        // ══════════════════════════════════════════════════════════
+        //  场景 BB：条件伤害的卡面试算（S116）
+        //
+        //  【为什么要专门测】"空鸣打出去是多少"取决于手牌数，"盾击"取决于护甲，
+        //  "清空弹匣"取决于本回合弃了几张 —— 三个数都不在卡上，全靠预览那几行代码去算。
+        //  算错了不会报错：玩家看到 15，打出去 18，然后开始怀疑这游戏的所有数字。
+        //  所以这里拿 CardText 的输出跟执行器常量逐条对账。
+        //
+        //  【★ 最容易错的一条：手牌要按"打出去之后"算】CardResolver 是**先离手再结算**，
+        //  所以执行效果时 Hand.Count 已经比手上少 1。BB1 顺便钉住这一点：
+        //  按"打出前"算会得到 12，按"打出后"才是 15。
+        // ══════════════════════════════════════════════════════════
+        private static void ScenarioBB_ConditionalPreview()
+        {
+            Banner("场景 BB · 条件伤害的卡面试算");
+
+            GameFlow bf = BuildFlow(seed: 9501);
+            CombatManager bm = EnterCombatWith(bf, EncounterIds.ChanterSolo);
+            if (bm == null || bm.State == null) { Assert(false, "BB0 战斗没起来"); return; }
+
+            CombatState st = bm.State;
+            ICardLibrary lib = PrototypeContent.BuildLibrary();
+
+            // 造一个可控局面：手牌 3 张、护甲 6、本回合已弃 2 张。
+            st.Hand.Clear();
+            st.Hand.Add(new CardInstance(9001, CardIds.HollowRing));
+            st.Hand.Add(new CardInstance(9002, CardIds.ShieldBash));
+            st.Hand.Add(new CardInstance(9003, CardIds.EmptyMag));
+            st.Player.Block = 6;
+            st.DiscardsThisTurn = 2;
+
+            CombatantState foe = st.Enemies[0];
+
+            CardSpec hollow, bash, mag;
+            bool okHollow = lib.TryGet(CardIds.HollowRing, out hollow);
+            bool okBash = lib.TryGet(CardIds.ShieldBash, out bash);
+            bool okMag = lib.TryGet(CardIds.EmptyMag, out mag);
+
+            Assert(okHollow && okBash && okMag, "BB0 三张条件伤害牌都在卡库里");
+            if (!okHollow || !okBash || !okMag) return;
+
+            // ——— 空鸣：6 + 3 ×（上限 − 打出后手牌数）———
+            // 上限 5、手上 3 张 → 打出后 2 张 → 缺 3 张 → 6 + 9 = 15。
+            int afterPlay = st.Hand.Count - 1;
+            int expectHollow = 6 + DamageFromMissingHandExecutor.PerMissingCard * (st.HandSize - afterPlay);
+            int wrongHollow = 6 + DamageFromMissingHandExecutor.PerMissingCard * (st.HandSize - st.Hand.Count);
+
+            string textHollow = CardText.Detailed(hollow, st, st.Player, foe);
+            Assert(textHollow.Contains("造成 " + expectHollow + " 点伤害"),
+                   "BB1 ★空鸣按「打出后」的手牌算：" + expectHollow + " 点（实测「" + textHollow + "」）");
+            Assert(!textHollow.Contains("造成 " + wrongHollow + " 点伤害"),
+                   "BB2 空鸣不是按「打出前」算的（那样会写 " + wrongHollow + "）");
+
+            // ——— 盾击：护甲 × 1 + 0 ———
+            int expectBash = st.Player.Block * DamageFromOwnBlockExecutor.PerBlockPoint;
+            string textBash = CardText.Detailed(bash, st, st.Player, foe);
+            Assert(textBash.Contains("造成 " + expectBash + " 点伤害"),
+                   "BB3 盾击把当前护甲（" + st.Player.Block + "）算进数字：实测「" + textBash + "」");
+
+            // ——— 清空弹匣：5 + 4 × 本回合弃牌数 ———
+            int expectMag = 5 + DamageFromDiscardsExecutor.PerDiscard * st.DiscardsThisTurn;
+            string textMag = CardText.Detailed(mag, st, st.Player, foe);
+            Assert(textMag.Contains("造成 " + expectMag + " 点伤害"),
+                   "BB4 清空弹匣把本回合已弃的 " + st.DiscardsThisTurn + " 张算进去：" + expectMag
+                   + " 点（实测「" + textMag + "」）");
+
+            // ——— 没有战斗状态时退回公式，而不是显示 0 ———
+            // 图鉴 / 选牌面板走的就是这条路：那里没有 Hand，也没有 Block。
+            string bareHollow = CardText.Detailed(hollow);
+            Assert(bareHollow.Contains("造成 6 点伤害"),
+                   "BB5 没有战斗状态时显示卡面原值（6），而不是算成 0（实测「" + bareHollow + "」）");
+        }
+
+        private static void ScenarioBA_AutoCombat()
+        {
+            Banner("场景 AS · 自动对局：第二层新敌人能不能打");
+
+            string[] lines = new string[]
+            {
+                EncounterIds.ChanterSolo, EncounterIds.ChanterMaw,
+                EncounterIds.ShellSolo, EncounterIds.ShellChanter,
+                // 对照组：旧池里最硬的一场（双巨口纯伤害），用来看新怪贵不贵
+                EncounterIds.MawPair,
+            };
+
+            int stalled = 0;
+            int wins = 0;
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                AutoResult r = RunAutoCombat(9401 + i, lines[i]);
+
+                if (!r.Started || !r.Finished) stalled++;
+                if (r.Won) wins++;
+
+                Console.WriteLine("  " + lines[i].PadRight(22)
+                                  + " 结果 " + (r.Won ? "胜 " : "败 ")
+                                  + " 回合 " + r.TurnEnds
+                                  + " 出牌 " + r.CardsPlayed
+                                  + " 血 " + r.PlayerHp + "/" + r.PlayerMaxHp
+                                  + " 敌方剩 " + r.EnemyHpLeft);
+            }
+
+            Assert(stalled == 0, "BA1 五场全部打完（没有卡死或空场）—— 卡死 " + stalled + " 场");
+
+            // 单只怪是"教学局"：它必须先让人打得过，否则第一次见面就劝退。
+            AutoResult soloChanter = RunAutoCombat(9401, EncounterIds.ChanterSolo);
+            Assert(soloChanter.Won, "BA2 诵者单挑能赢（教学局，实测血 "
+                   + soloChanter.PlayerHp + "，回合 " + soloChanter.TurnEnds + "）");
+
+            AutoResult soloShell = RunAutoCombat(9403, EncounterIds.ShellSolo);
+            Assert(soloShell.Won && soloShell.TurnEnds >= 4,
+                   "BA3 焦壳兽单挑能赢但拖得住（≥4 回合；实测 "
+                   + soloShell.TurnEnds + " 回合，血 " + soloShell.PlayerHp + "）");
         }
 
         // ══════════════════════════════════════════════════════════
@@ -4759,22 +5448,39 @@ namespace Yx3d.Headless
             List<string> ownedAll = new List<string>();
             for (int i = 0; i < catalog.All.Count; i++) ownedAll.Add(catalog.All[i].Id);
 
-            Assert(RelicDrops.Remaining(catalog, null) == catalog.All.Count,
-                   "X2a 一件没拿时剩余 = 表里总数（实测 " + RelicDrops.Remaining(catalog, null) + "）");
+            // 【S92】表里总数 ≠ 可掉落数：三件诅咒遗物只从事件里买。
+            // 这条断言仍然在钉"一件没拿时剩余 = 池子的大小"，只是池子的定义变了。
+            int droppableCount = 0;
+            for (int i = 0; i < catalog.All.Count; i++)
+            {
+                if (RelicDrops.IsCandidate(catalog.All[i], null)) droppableCount++;
+            }
+
+            Assert(RelicDrops.Remaining(catalog, null) == droppableCount,
+                   "X2a 一件没拿时剩余 = 可掉落件数（" + droppableCount + "，实测 "
+                   + RelicDrops.Remaining(catalog, null) + "；表里共 " + catalog.All.Count + " 件）");
             Assert(RelicDrops.Remaining(catalog, ownedAll) == 0,
                    "X2b 全持有时剩余 0 —— 这就是「开箱什么都不掉」的判据");
 
             // ——— X3：抽取永远落在"还没持有的"一侧 ———
+            // 【S92】不能再用"表里第 i 件"当持有集合 —— 末尾三件是不可掉落的诅咒遗物，
+            // 拿它们当"已持有"会让"池子应该见底"的判断提前成立。先筛出可掉落的那批。
+            List<string> droppableIds = new List<string>();
+            for (int i = 0; i < catalog.All.Count; i++)
+            {
+                if (RelicDrops.IsCandidate(catalog.All[i], null)) droppableIds.Add(catalog.All[i].Id);
+            }
+
             Rng probe = new Rng(90210);
             bool neverOwned = true;
             for (int round = 0; round < 60; round++)
             {
-                int hold = probe.NextInt(catalog.All.Count + 1);
+                int hold = probe.NextInt(droppableIds.Count + 1);
                 List<string> owned = new List<string>();
-                for (int i = 0; i < hold; i++) owned.Add(catalog.All[i].Id);
+                for (int i = 0; i < hold; i++) owned.Add(droppableIds[i]);
 
                 string got = RelicDrops.Pick(catalog, owned, probe);
-                if (hold >= catalog.All.Count)
+                if (hold >= droppableIds.Count)
                 {
                     if (got != null) neverOwned = false;
                 }
@@ -4901,17 +5607,98 @@ namespace Yx3d.Headless
                    "X9a 固定地图里只有 boss 节点掉遗物（共 " + dropNodes + " 个掉落点，boss 掉 " + bossReward + " 件）");
 
             bool genOk = true;
+            string genDetail = "";
             for (int s = 0; s < 5; s++)
             {
                 List<MapNodeSpec> gen = NodeMapGenerator.Build(6000 + s);
-                int genDrops = 0;
+                int genDrops = 0, elites = 0, bosses = 0;
                 for (int i = 0; i < gen.Count; i++)
                 {
                     if (gen[i].RewardRelicCount > 0) genDrops++;
+                    if (gen[i].Kind == MapNodeKind.Elite) elites++;
+                    if (gen[i].Kind == MapNodeKind.Boss) bosses++;
                 }
-                if (genDrops != 1) genOk = false;
+
+                // 【S61 改口径】随机地图现在有两个掉落点：精英 1 + boss 1。
+                // 普通敌人**一律不掉** —— 掉落是"这条路值不值得走"的一部分，
+                // 如果人人都掉，它就不再是选择，而是保底。
+                if (genDrops != 2 || elites != 1 || bosses != 1)
+                {
+                    genOk = false;
+                    genDetail = "（seed " + (6000 + s) + "：掉落 " + genDrops
+                                + " / 精英 " + elites + " / boss " + bosses + "）";
+                }
             }
-            Assert(genOk, "X9b 随机地图同一口径：每张图恰好一个掉落点（就是守门排那个 boss）");
+            Assert(genOk, "X9b 随机地图：每图恰一个精英 + 一个 boss，各掉 1 件遗物（共 2 个掉落点）" + genDetail);
+
+            // ——— AO1~AO4：精英 / boss 节点（S61）———
+            //
+            // 【钉的是什么】
+            //   ① 一局**恰好**一个精英、一个 boss —— "恰好一个"是内容预算：
+            //      多了会把遗物变成保底（每场都掉就不再是选择），少了那条风险—回报就不存在；
+            //   ② 精英只出现在第 2/3 层 —— 第 1 层前几排是教学，塞精英等于开局劝退；
+            //   ③ 【S72 起已删】原来还有"精英不许顶掉那一排的事件"，理由是"那排只剩挨打"。
+            //      但现在 5/8 的排**本来就**只有挨打（可绕是有限配额）—— 前提没了，这条断言也就没了意义。
+            //      "精英只从敌人槽位借位"是 PlaceElite 的实现保证（它的候选表只收 Kind==Enemy），
+            //      与其断言一个恒真的结论，不如不写；"可绕排必须有出口"由 T5 独立保证。
+            //   ④ 精英的遭遇必须在目录里、且是 40 血以上的单敌 ——
+            //      写错一个 id 时结构照样合规，只有玩家走进去那一刻才炸。
+            IEncounterCatalog eliteCat = PrototypeContent.BuildEncounters(PrototypeContent.BuildEnemies());
+
+            int aEliteBad = 0, aBossBad = 0, aEarly = 0, aMean = 0;
+            string aDetail = "";
+
+            for (int s = 0; s < 300; s++)
+            {
+                List<MapNodeSpec> ms = NodeMapGenerator.Build(8100 + s);
+                int elites = 0, bosses = 0;
+
+                for (int i = 0; i < ms.Count; i++)
+                {
+                    MapNodeSpec n = ms[i];
+
+                    if (n.Kind == MapNodeKind.Elite)
+                    {
+                        elites++;
+                        int row = RowNumberOf(n.Id);
+
+                        if (n.RewardRelicCount != 1) aEliteBad++;
+                        if (row >= 1 && row <= 3) aEarly++;
+
+
+                        EncounterSpec enc;
+                        if (!eliteCat.TryGet(n.EncounterId, out enc))
+                        {
+                            aEliteBad++;
+                        }
+                        else if (enc.Enemies == null || enc.Enemies.Count != 1 || enc.Enemies[0].Hp < 40)
+                        {
+                            aMean++;
+                        }
+                    }
+                    else if (n.Kind == MapNodeKind.Boss)
+                    {
+                        bosses++;
+                        if (n.Id != NodeIds.Boss || n.RewardRelicCount != 1) aBossBad++;
+                    }
+                    else if (n.Kind == MapNodeKind.Enemy && n.RewardRelicCount > 0)
+                    {
+                        aEliteBad++;    // 普通怪不许掉遗物
+                    }
+                }
+
+                if (elites != 1 || bosses != 1)
+                {
+                    aEliteBad++;
+                    if (aDetail.Length == 0)
+                        aDetail = "（seed " + (8100 + s) + " 精英 " + elites + " / boss " + bosses + "）";
+                }
+            }
+
+            Assert(aEliteBad == 0 && aBossBad == 0,
+                   "AO1 ★每图恰一个精英 + 一个 boss，各掉 1 件遗物" + aDetail);
+            Assert(aEarly == 0, "AO2 ★精英只出现在第 2/3 层（第 1 层是教学，实测越级 " + aEarly + " 次）");
+            Assert(aMean == 0, "AO4 ★精英遭遇必须是目录里的单敌、血量 ≥ 40（实测 " + aMean + " 场不符）");
 
             // ——— X10 / X11：真的打一场 ———
             GameFlow bossFlow = BuildFlow(seed: 35);
@@ -4980,6 +5767,75 @@ namespace Yx3d.Headless
         /// 这条断言就会变成随机失败，而它跟遗物一点关系都没有。
         /// 直接把血打空，是让这条断言只依赖它想依赖的东西。
         /// </summary>
+        /// <summary>
+        /// 用一副牌**真打**一场（不秒杀），返回是否获胜。
+        ///
+        /// 策略：有攻击牌就打，没有就结束回合 —— **不打防御**。
+        /// 【为什么要这么粗暴】它给的是"玩家不可能比这更激进"的上界：
+        /// 真实玩家还要花能量架甲，只会打得更慢。所以这里的胜率是**上限**，
+        /// 如果连它都输了，说明这副牌确实打不过。
+        /// </summary>
+        private static bool DiagFight(GameFlow flow, string encounterId, out int endTurns, out int hpLeft)
+        {
+            endTurns = 0;
+            hpLeft = 0;
+
+            flow.Modes.Post(ModeRequest.EnterMode(GameModeId.Combat, "diag", ModePriority.MapNode,
+                new CombatEntryPayload(NodeIds.EnemyNode, encounterId, 0)));
+
+            int frames = 0;
+            bool over = false;
+
+            while (frames++ < 20000)
+            {
+                flow.Modes.Step(1f / 60f);
+                flow.Modes.Commit();
+
+                CombatManager m = flow.Combat.Manager;
+                if (m == null) break;
+                if (flow.Choice.Active) { SimResolveChoice(flow); continue; }
+                if (m.IsOver) { over = true; break; }
+
+                if (m.PlayerTurnActive)
+                {
+                    CardInstance pick = null;
+                    for (int i = 0; i < m.State.Hand.Count; i++)
+                    {
+                        CardInstance c = m.State.Hand[i];
+                        string reason;
+                        if (!m.CanPlay(c, out reason)) continue;
+
+                        CardSpec spec = m.GetSpec(c);
+                        if (spec == null || spec.Type != CardType.Attack) continue;
+
+                        pick = c;
+                        break;
+                    }
+
+                    if (pick != null)
+                    {
+                        string tid = m.State.Enemies.Count > 0 ? m.State.Enemies[0].Id : null;
+                        flow.Combat.Actions.RequestPlayCard(pick.Uid, tid, "diag");
+                    }
+                    else
+                    {
+                        flow.Combat.Actions.RequestEndTurn("diag");
+                        endTurns++;
+                    }
+                }
+            }
+
+            CombatManager mm = flow.Combat.Manager;
+
+            // 【用 State.Turn 而不是"结束回合的次数"】后者**少算最后一回合**：
+            // 打赢的那一回合玩家没按结束回合，于是"2 回合打完"会被记成 1 ——
+            // 报告里的回合数因此系统性偏低一档，看起来像是"敌人还是一回合就死"。
+            hpLeft = mm != null && mm.State != null ? mm.State.Player.Hp : 0;
+            endTurns = mm != null && mm.State != null ? mm.State.Turn : endTurns;
+
+            return over && mm != null && mm.Outcome == CombatOutcome.Victory;
+        }
+
         private static bool WinCombat(GameFlow flow, string nodeId, string encounterId, int relicReward)
         {
             flow.Modes.Post(ModeRequest.EnterMode(
@@ -5023,6 +5879,705 @@ namespace Yx3d.Headless
                    && flow.Combat.Manager.Outcome == CombatOutcome.Victory;
         }
 
+        // ══════════════════════════════════════════════════════════
+        //  场景 CZ：诅咒遗物（S92）
+        //
+        //  【这一组钉的是什么】三件"有价"的遗物各自占一个**新时机**，
+        //  而新时机的接错方式全都不会报错：
+        //    · 回合结束钩子没接 → 血怒护符变成"什么都没发生"的普通遗物；
+        //    · 战斗结束钩子没接 → 余烬之心拿到手不掉上限，等于白送 3 点/场的治疗；
+        //    · 上限只改派生值 → 下一次重算（读档 / 再捡一件）就被抹掉，
+        //      表现是"扣了上限，过一会儿又变回来"。
+        //  所以这里既钉行为，也钉"重算之后还在"。
+        // ══════════════════════════════════════════════════════════
+        private static void ScenarioCZ_CursedRelics()
+        {
+            Banner("场景 CZ · 诅咒遗物：每回合付账 / 每场付账 / 明码标价");
+
+            // ——— AG1：血怒护符 —— 玩家回合结束 −1 血、+1 力量 ———
+            GameFlow ag1 = BuildFlow(seed: 920);
+            ag1.Run.PlayerHp = 40;
+            CombatManager ag1m = EnterCombat(ag1, RelicIds.Bloodrage);
+            CombatState ag1s = ag1m != null ? ag1m.State : null;
+
+            if (ag1s != null)
+            {
+                int hp0 = ag1s.Player.Hp;
+                int str0 = ag1s.Player.GetStatus(StatusKind.Strength);
+
+                ag1s.EndPlayerTurn(new EventSink());
+                int hp1 = ag1s.Player.Hp;
+                int str1 = ag1s.Player.GetStatus(StatusKind.Strength);
+
+                ag1s.BeginPlayerTurn(new EventSink());
+                ag1s.EndPlayerTurn(new EventSink());
+                int hp2 = ag1s.Player.Hp;
+                int str2 = ag1s.Player.GetStatus(StatusKind.Strength);
+
+                Console.WriteLine("  血怒护符：血 " + hp0 + " → " + hp1 + " → " + hp2
+                                  + "；力量 " + str0 + " → " + str1 + " → " + str2);
+
+                Assert(hp1 == hp0 - 1 && hp2 == hp0 - 2,
+                       "CZ1 ★血怒护符每个回合结束扣 1 点生命（" + hp0 + " → " + hp1 + " → " + hp2 + "）");
+                Assert(str1 == str0 + 1 && str2 == str0 + 2,
+                       "CZ2 ★血怒护符每个回合结束 +1 层力量，而且是累加（" + str0 + " → " + str1
+                       + " → " + str2 + "）");
+            }
+            else
+            {
+                Assert(false, "CZ1 进战斗失败，无法验证血怒护符");
+            }
+
+            // ——— AG3：余烬之心 —— 开场 +3 血（夹上限）———
+            GameFlow ag3 = BuildFlow(seed: 921);
+            ag3.Run.PlayerHp = 40;
+            CombatManager ag3m = EnterCombat(ag3, RelicIds.EmberHeart);
+            CombatState ag3s = ag3m != null ? ag3m.State : null;
+            Assert(ag3s != null && ag3s.Player.Hp == 43,
+                   "CZ3 ★余烬之心：战斗开始时回复 3 点生命（40 → "
+                   + (ag3s != null ? ag3s.Player.Hp : -1) + "）");
+
+            // ——— AG4：余烬之心 —— 战斗结束永久 −1 上限 ———
+            GameFlow ag4 = BuildFlow(seed: 922);
+            ag4.Run.PlayerHp = 40;
+            ag4.Run.GrantRelic(RelicIds.EmberHeart);
+            int max0 = ag4.Run.PlayerMaxHp;
+
+            bool ag4won = WinCombat(ag4, NodeIds.EnemyNode, EncounterIds.Slime, 0);
+            int max1 = ag4.Run.PlayerMaxHp;
+
+            // 关键一步：重算属性之后它必须还在（否则只是改了派生值）
+            ag4.Run.RecalculateStats();
+            int max2 = ag4.Run.PlayerMaxHp;
+
+            Console.WriteLine("  余烬之心：上限 " + max0 + " → " + max1 + "（重算后 " + max2 + "）");
+
+            Assert(ag4won && max1 == max0 - 1,
+                   "CZ4 ★余烬之心：打赢一场之后生命上限 −1（" + max0 + " → " + max1 + "）");
+            Assert(max2 == max1,
+                   "CZ5 ★上限代价是**永久**的：重算属性之后不会被抹掉（" + max1 + " → " + max2 + "）");
+
+            // ——— AG6：碎骨腰带 —— 上限 −5 立刻生效，开场 6 层荆棘 ———
+            GameFlow ag6 = BuildFlow(seed: 923);
+            ag6.Run.PlayerHp = 40;
+            CombatManager ag6m = EnterCombat(ag6, RelicIds.BoneBelt);
+            CombatState ag6s = ag6m != null ? ag6m.State : null;
+
+            Assert(ag6.Run.PlayerMaxHp == PrototypeContent.PlayerMaxHp - 5,
+                   "CZ6 碎骨腰带：生命上限 −5 立刻生效（" + PrototypeContent.PlayerMaxHp + " → "
+                   + ag6.Run.PlayerMaxHp + "）");
+            Assert(ag6s != null && ag6s.Player.GetStatus(StatusKind.Thorns) == 6,
+                   "CZ7 碎骨腰带：战斗开始获得 6 层荆棘（实测 "
+                   + (ag6s != null ? ag6s.Player.GetStatus(StatusKind.Thorns) : -1) + "）");
+
+            // ——— AG8：诅咒遗物不进随机掉落池 ———
+            IRelicCatalog agCat = PrototypeContent.BuildRelics();
+            string[] cursed = { RelicIds.Bloodrage, RelicIds.EmberHeart, RelicIds.BoneBelt };
+            int droppable = 0;
+            for (int i = 0; i < cursed.Length; i++)
+            {
+                RelicSpec agSpec;
+                if (agCat.TryGet(cursed[i], out agSpec) && RelicDrops.IsCandidate(agSpec, null)) droppable++;
+            }
+
+            Assert(droppable == 0,
+                   "CZ8 ★三件诅咒遗物都不进随机掉落池（否则宝箱会白送一件诅咒，玩家没有拒绝的机会）—— 实测 "
+                   + droppable + " 件可掉");
+
+            // ——— CZ9~：三个独立事件，各自只卖一件 ———
+            //
+            // 【S93 的形态】不再是"一个祭坛摆三件"，而是三个事件各卖一件：
+            // 遇到哪个是生成器决定的（每层恰好一个），遇到之后只有"接受 / 离开"两条路。
+            string[] agEvents = { EventNodeIds.BloodPact, EventNodeIds.EmberHeart, EventNodeIds.BoneBelt };
+            string[] agCards = { CardIds.PactBloodrage, CardIds.PactEmberHeart, CardIds.PactBoneBelt };
+            string[] agRelics = { RelicIds.Bloodrage, RelicIds.EmberHeart, RelicIds.BoneBelt };
+
+            for (int i = 0; i < agEvents.Length; i++)
+            {
+                GameFlow ag9 = BuildFlow(seed: 924 + i);
+                PushEventNode(ag9, "node_pact_sim" + i, agEvents[i]);
+
+                int agUid = UidOf(ag9.Choice, agCards[i]);
+                CardSpec agPact;
+                ag9.Library.TryGet(agCards[i], out agPact);
+                string agText = agPact != null ? CardText.Detailed(agPact) : "";
+
+                Assert(ag9.Choice.Options.Count == 2,
+                       "CZ9 诅咒事件「" + agEvents[i] + "」只摊 2 项：拿 / 离开（实测 "
+                       + ag9.Choice.Options.Count + " 项）");
+                Assert(agUid > 0, "CZ10 该事件应摊出对应那一件（" + agCards[i] + "）");
+                Assert(agText.Contains("代价"),
+                       "CZ11 ★必须把代价写在选项上（否则玩家点下去才知道要付什么）—— 「"
+                       + agText.Replace("\n", " / ") + "」");
+
+                if (agUid <= 0) continue;
+
+                ag9.Choices.Request(agUid, "simCZ9");
+                DrainModal(ag9);
+
+                Assert(ag9.Run.HasRelic(agRelics[i]),
+                       "CZ12 ★接受之后拿到的是**那一件**（不是随机掉一件）—— 期望 " + agRelics[i]
+                       + "，实测 " + string.Join(",", new List<string>(ag9.Run.Relics).ToArray()));
+            }
+
+            // ——— CZ13：每张图恰好一个诅咒事件，而且绝不顶掉休息处 ———
+            //
+            // 【为什么要钉】这三个事件不进随机池，全靠 PlaceCurseEvent 借位放一个。
+            // 放漏了 = 这一层见不到任何诅咒遗物（玩家以为内容没做）；
+            // 放多了 = 问号里一半都是诅咒（那是骚扰，不是选择）。
+            int mapsChecked = 0, wrongCount = 0, ateRest = 0;
+            for (int seed = 6000; seed < 6200; seed++)
+            {
+                List<MapNodeSpec> curseMap = NodeMapGenerator.Build(seed);
+                mapsChecked++;
+
+                int curseNodes = 0, restNodes = 0;
+                for (int i = 0; i < curseMap.Count; i++)
+                {
+                    if (curseMap[i].Kind != MapNodeKind.Event) continue;
+                    if (curseMap[i].EventDefId == EventNodeIds.RestSite) restNodes++;
+                    for (int k = 0; k < agEvents.Length; k++)
+                    {
+                        if (curseMap[i].EventDefId == agEvents[k]) curseNodes++;
+                    }
+                }
+
+                if (curseNodes != 1) wrongCount++;
+                if (restNodes == 0) ateRest++;
+            }
+
+            Assert(wrongCount == 0,
+                   "CZ13 ★每张图恰好一个诅咒事件（实测 " + wrongCount + "/" + mapsChecked + " 张不符）");
+            Assert(ateRest == 0,
+                   "CZ14 ★诅咒事件不许顶掉唯一的休息处（实测 " + ateRest + "/" + mapsChecked + " 张没有休息处）");
+        }
+
+        /// <summary>
+        /// 场景 RS · 读档续战的站位（S97）。
+        ///
+        /// 【为什么这条规则必须被断言】它决定"读档后敌人离你多远"，而错法只有一种表现：
+        /// **永远比原来远一点**。不难看、不报错，但玩家一眼就能感觉到"这不是我刚才那个位置"。
+        /// 判据本身是一句纯算术（存档坐标离节点 ≤ 3 m ⇒ 原样还原），所以把它抽成
+        /// CombatResumeMath 并在这里钉住 —— 表现层里那些 MonoBehaviour 没法这么测。
+        /// </summary>
+        private static void ScenarioRS_ResumeStand()
+        {
+            Banner("场景 RS · 读档续战：站位必须还原成「存档时那一站」");
+
+            // ——— RS1：正常开战 —— 玩家踩在触发圈上（半径 1.4 m 以内）———
+            float off1;
+            bool ok1 = CombatResumeMath.CanRestoreStand(0.30f, 21.20f, 0.00f, 22.20f, out off1);
+            Assert(ok1,
+                   "RS1 ★开战瞬间的存档坐标（离节点 " + off1.ToString("0.00")
+                   + " m）必须被判为「可还原」—— 否则读档会把敌人推远 1~2 米");
+
+            // ——— RS2：老档 / 异常坐标 —— 离节点十几米，不能拿来当开战站位 ———
+            float off2;
+            bool ok2 = CombatResumeMath.CanRestoreStand(0f, 8f, 0f, 22.2f, out off2);
+            Assert(!ok2,
+                   "RS2 ★离节点 " + off2.ToString("0.00")
+                   + " m 的坐标不算开战站位（那可能是上一个存档点写的），必须退回估计值");
+
+            // ——— RS3：边界 —— 恰好等于上限仍然算（≤ 而不是 <）———
+            float off3;
+            bool ok3 = CombatResumeMath.CanRestoreStand(
+                0f, 22.2f - CombatResumeMath.MaxStandOffset, 0f, 22.2f, out off3);
+            Assert(ok3 && Math.Abs(off3 - CombatResumeMath.MaxStandOffset) < 1e-4f,
+                   "RS3 边界：恰好 " + CombatResumeMath.MaxStandOffset + " m 仍判可还原（实测 "
+                   + off3.ToString("0.000") + " m，结果 " + ok3 + "）");
+
+            // ——— RS4：横向偏移也算距离 —— 玩家从侧面走过去时不能只看 z ———
+            float off4;
+            bool ok4 = CombatResumeMath.CanRestoreStand(1.5f, 22.2f, 0f, 22.2f, out off4);
+            Assert(ok4 && Math.Abs(off4 - 1.5f) < 1e-4f,
+                   "RS4 距离按**水平面上的两点**算（横向 1.5 m 也算 1.5 m，实测 "
+                   + off4.ToString("0.000") + "）");
+
+            float off5;
+            bool ok5 = CombatResumeMath.CanRestoreStand(0f, 22.2f, 0f, 22.2f, out off5);
+            Assert(ok5 && off5 < 1e-4f,
+                   "RS5 站在节点上（距离 0）也算可还原 —— 玩家可以贴着节点开战");
+
+            // ——— RS7：出生点那种 3 m 的坐标必须被拒 ———
+            //
+            // 2026-11-20 的真事故：瞬移被拽回后存档写进了出生点，而出生点离第一个节点正好 3 m，
+            // 当时的上限也是 3 ⇒ "刚好通过" ⇒ 读档在出生点开打，敌人远在 5.2 m。
+            float off7;
+            bool ok7 = CombatResumeMath.CanRestoreStand(0f, 2.0f, 0f, 5.0f, out off7);
+            Assert(!ok7,
+                   "RS7 ★离节点 " + off7.ToString("0.00")
+                   + " m（出生点那种距离）必须被拒 —— 否则坏档会让玩家在出生点开打");
+
+            // ——— RS6：触发半径必须小于上限 —— 否则"正常开战"都可能被拒 ———
+            Assert(NodeLayout.TriggerRadius < CombatResumeMath.MaxStandOffset,
+                   "RS6 上限必须宽于触发半径（" + NodeLayout.TriggerRadius + " < "
+                   + CombatResumeMath.MaxStandOffset + "）—— 否则正常开战那一刻的坐标会被判为「不可信」");
+        }
+
+        // ══════════════════════════════════════════════════════════
+        //  场景 CL：角色（S102）
+        //
+        //  【这一组钉的是什么】"两个角色"如果只是两张不同的名字，那等于没做。
+        //  真正让它成立的是**四件东西同时不同**，而且它们之间不能互相污染：
+        //    · 卡池不相交 —— 否则"这个角色能拿到什么"根本无从谈起；
+        //    · 起手牌不许来自**另一个角色**的卡池 —— 否则第一场战斗就能看出穿帮；
+        //    · 战利品池必须**恰好等于**角色卡池 —— 否则"清单改了、池没改"，多一张少一张都不报错；
+        //    · 角色 id 必须跟存档走 —— 否则读档会把拾荒者读成守誓者，牌组血量全错。
+        //  这四条错了都不会崩，只会让某一局"感觉怪怪的"。
+        // ══════════════════════════════════════════════════════════
+        private static void ScenarioCL_Characters()
+        {
+            Banner("场景 CL · 角色：两套卡池、两副起手、两件初始遗物");
+
+            List<CharacterSpec> heroes = PrototypeContent.BuildCharacters();
+            ICardLibrary clCards = PrototypeContent.BuildLibrary();
+            IRelicCatalog clRelics = PrototypeContent.BuildRelics();
+            ICardPoolCatalog clPools = PrototypeContent.BuildPools();
+
+            // ——— CL1：表本身 ———
+            bool cl1Ids = true;
+            string cl1Detail = "";
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                CharacterSpec h = heroes[i];
+                if (string.IsNullOrEmpty(h.Id) || string.IsNullOrEmpty(h.DisplayName)
+                    || string.IsNullOrEmpty(h.Blurb) || string.IsNullOrEmpty(h.Tagline))
+                {
+                    cl1Ids = false;
+                    cl1Detail += " [" + i + " 缺字段]";
+                }
+
+                for (int k = i + 1; k < heroes.Count; k++)
+                {
+                    if (h.Id == heroes[k].Id) { cl1Ids = false; cl1Detail += " [id 重复 " + h.Id + "]"; }
+                }
+            }
+
+            Assert(heroes.Count == 2 && cl1Ids,
+                   "CL1 角色表 2 个、id 唯一、每个都有名字/人设/说明（实测 " + heroes.Count + " 个" + cl1Detail + "）");
+
+            // ——— CL2：起手牌必须在卡库里 ———
+            int cl2Bad = 0;
+            string cl2Detail = "";
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                for (int k = 0; k < heroes[i].StartingDeck.Count; k++)
+                {
+                    CardSpec spec;
+                    if (clCards.TryGet(heroes[i].StartingDeck[k], out spec) && spec != null) continue;
+                    cl2Bad++;
+                    cl2Detail += " " + heroes[i].Id + ":" + heroes[i].StartingDeck[k];
+                }
+            }
+
+            Assert(cl2Bad == 0,
+                   "CL2 每个角色的起手牌都真的在卡库里（拼错 id 会让开局牌组少一张，且不报错）—— 问题 "
+                   + cl2Bad + cl2Detail);
+
+            // ——— CL2b：起手牌不许来自**另一个角色**的卡池 ———
+            //
+            // 【为什么只判"别人的池"】Strike/Bash/Defend 这类基础牌不属于任何角色的池，
+            // 两个角色都能带 —— 那是设计。真正丢人的是"守誓者的起手里混进拾荒者的牌"：
+            // 玩家会立刻发现"这不是我的卡"。
+            int cl2bBad = 0;
+            string cl2bDetail = "";
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                CharacterSpec self = heroes[i];
+                for (int k = 0; k < self.StartingDeck.Count; k++)
+                {
+                    string cardId = self.StartingDeck[k];
+                    for (int j = 0; j < heroes.Count; j++)
+                    {
+                        if (heroes[j].Id == self.Id) continue;
+                        if (heroes[j].CardPool.Contains(cardId))
+                        {
+                            cl2bBad++;
+                            cl2bDetail += " " + self.Id + " 的起手用了 " + heroes[j].Id + " 的 " + cardId;
+                        }
+                    }
+                }
+            }
+
+            Assert(cl2bBad == 0, "CL2b 起手牌不来自另一个角色的卡池 —— 越界 " + cl2bBad + cl2bDetail);
+
+            // ——— CL3：初始遗物必须在遗物表里 ———
+            int cl3Bad = 0;
+            string cl3Detail = "";
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                if (heroes[i].StartingRelics.Count == 0) { cl3Bad++; cl3Detail += " " + heroes[i].Id + " 没有初始遗物"; }
+
+                for (int k = 0; k < heroes[i].StartingRelics.Count; k++)
+                {
+                    RelicSpec spec;
+                    if (clRelics.TryGet(heroes[i].StartingRelics[k], out spec) && spec != null) continue;
+                    cl3Bad++;
+                    cl3Detail += " " + heroes[i].StartingRelics[k];
+                }
+            }
+
+            Assert(cl3Bad == 0, "CL3 每个角色都有一件（且确实存在的）初始遗物 —— 问题 " + cl3Bad + cl3Detail);
+
+            // ——— CL4：两套卡池不相交 ———
+            //
+            // 【这条出错的后果】两个角色会共享一部分牌。表现不是崩溃，而是
+            // "说好的两套牌，打起来七八成一样" —— 玩家会以为角色只是换了个名字。
+            int cl4Shared = 0;
+            string cl4Detail = "";
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                for (int j = i + 1; j < heroes.Count; j++)
+                {
+                    for (int k = 0; k < heroes[i].CardPool.Count; k++)
+                    {
+                        if (!heroes[j].CardPool.Contains(heroes[i].CardPool[k])) continue;
+                        cl4Shared++;
+                        cl4Detail += " " + heroes[i].CardPool[k];
+                    }
+                }
+            }
+
+            Assert(cl4Shared == 0,
+                   "CL4 ★两套卡池互不相交（重叠 " + cl4Shared + " 张：" + cl4Detail
+                   + "）—— 有重叠就说明角色没真正分开");
+
+            // ——— CL5：战利品池**恰好等于**角色卡池 ———
+            int cl5Bad = 0;
+            string cl5Detail = "";
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                CardPool pool;
+                if (!clPools.TryGet(heroes[i].RewardPoolId, out pool) || pool == null)
+                {
+                    cl5Bad++;
+                    cl5Detail += " " + heroes[i].Id + " 的池 " + heroes[i].RewardPoolId + " 不存在";
+                    continue;
+                }
+
+                List<string> want = heroes[i].CardPool;
+                if (pool.Pool.Count != want.Count) cl5Bad++;
+
+                for (int k = 0; k < want.Count && k < pool.Pool.Count; k++)
+                {
+                    if (want[k] != pool.Pool[k]) { cl5Bad++; cl5Detail += " " + want[k]; break; }
+                }
+            }
+
+            Assert(cl5Bad == 0,
+                   "CL5 ★每个角色的战利品池与该角色卡池逐项一致（清单改了池没改 ⇒ 多一张少一张）—— 问题 "
+                   + cl5Bad + cl5Detail);
+
+            // ——— CL6：两个角色确实不同 ———
+            CharacterSpec a = heroes.Count > 0 ? heroes[0] : null;
+            CharacterSpec b = heroes.Count > 1 ? heroes[1] : null;
+
+            bool cl6Diff = a != null && b != null
+                           && a.MaxHp != b.MaxHp
+                           && !SameIdList(a.StartingDeck, b.StartingDeck)
+                           && a.StartingRelics.Count > 0 && b.StartingRelics.Count > 0
+                           && a.StartingRelics[0] != b.StartingRelics[0]
+                           && a.RewardPoolId != b.RewardPoolId;
+
+            Console.WriteLine("  " + (a != null ? a.DisplayName + " HP " + a.MaxHp + " 起手 " + a.StartingDeck.Count
+                                               + " 张 遗物 " + string.Join(",", a.StartingRelics) + " 池 " + a.RewardPoolId : "-"));
+            Console.WriteLine("  " + (b != null ? b.DisplayName + " HP " + b.MaxHp + " 起手 " + b.StartingDeck.Count
+                                               + " 张 遗物 " + string.Join(",", b.StartingRelics) + " 池 " + b.RewardPoolId : "-"));
+
+            Assert(cl6Diff,
+                   "CL6 ★两个角色在血量 / 起手 / 初始遗物 / 战利品池 上确实不同"
+                   + "（只看名字不同 = 没做角色）");
+
+            // ——— CL7：角色 id 必须往返存档 ———
+            //
+            // 【为什么这条最要紧】读档走的是"先装配默认角色、再把存档写回"的路径。
+            // 如果 CharacterId 没进存档，拾荒者的档读进来会变成守誓者：牌组、血量、
+            // 战利品池全部按守誓者来 —— 而玩家看不出来，只会觉得"这局怎么变简单了"。
+            GameFlow clSrc = BuildFlow(seed: 8801);
+            clSrc.Run.CharacterId = CharacterIds.Scavenger;
+            clSrc.Run.Deck.Clear();
+            clSrc.Run.Deck.AddRange(heroes[1].StartingDeck);
+
+            RunSnapshot snap = RunSnapshot.Capture(clSrc.Run, 1f, 2f, 3f, 4f, null, null);
+            string text = SaveCodec.Encode(snap);
+
+            Assert(text.Contains("character=" + CharacterIds.Scavenger),
+                   "CL7a 存档文本里写着这一局是谁（" + CharacterIds.Scavenger + "）");
+
+            string clErr;
+            RunSnapshot back = SaveCodec.Decode(text, out clErr);
+
+            RunContext clRun = new RunContext();
+            clRun.RelicCatalog = clRelics;
+            clRun.SetBaseStats(PrototypeContent.PlayerMaxHp, PrototypeContent.EnergyPerTurn,
+                               PrototypeContent.HandSize);
+            string applyErr = back != null ? back.ApplyTo(clRun, clRelics) : "解码失败：" + clErr;
+
+            Assert(back != null && applyErr == null && clRun.CharacterId == CharacterIds.Scavenger,
+                   "CL7b ★读档之后还是同一个角色（实测「" + (clRun != null ? clRun.CharacterId : "-") + "」"
+                   + "，错误 " + (applyErr ?? clErr ?? "无") + "）");
+
+            // ——— CL8：旧档（没有 character 行）不许把角色读成空 ———
+            //
+            // 旧档的 CharacterId 是空串，而 ApplyTo 的规则是"空就不覆盖" ——
+            // 于是装配时定好的默认角色（守誓者）会留着。这条守的就是那句"不覆盖"。
+            string legacy = "";
+            string[] lines = text.Replace("\r\n", "\n").Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (lines[i].StartsWith("character=")) continue;
+                legacy += lines[i] + "\n";
+            }
+
+            string legacyErr;
+            RunSnapshot oldSnap = SaveCodec.Decode(legacy, out legacyErr);
+
+            RunContext legacyRun = new RunContext();
+            legacyRun.RelicCatalog = clRelics;
+            legacyRun.SetBaseStats(PrototypeContent.PlayerMaxHp, PrototypeContent.EnergyPerTurn,
+                                   PrototypeContent.HandSize);
+            legacyRun.CharacterId = PrototypeContent.DefaultCharacter().Id;   // 装配时定的默认角色
+            string legacyApplyErr = oldSnap != null ? oldSnap.ApplyTo(legacyRun, clRelics) : legacyErr;
+
+            Assert(oldSnap != null && legacyApplyErr == null
+                   && legacyRun.CharacterId == PrototypeContent.DefaultCharacter().Id,
+                   "CL8 旧档（缺 character 行）读进来后仍是默认角色，而不是被清空（实测「"
+                   + legacyRun.CharacterId + "」）");
+        }
+
+        /// <summary>
+        /// 场景 AQ：黑夜模式必须跟着存档走（S113）。
+        ///
+        /// 【为什么这条值得单开一个场景】用户实测报过：读一个黑夜的档，如果开始界面的
+        /// 勾选恰好是关的，这一局就变成白天 —— 反过来也一样。根因是黑夜只存在 PlayerPrefs 里，
+        /// 而它改的是**地图结构**（非守门排的 × 换成内容），那是和种子同级的本局属性。
+        /// 所以守两件事：① 写进去能读回来；② 旧档没有这行时不许被读成"白天"。
+        /// </summary>
+        private static void ScenarioAQ_NightSave()
+        {
+            Console.WriteLine("场景 AQ：黑夜模式进存档");
+
+            GameFlow aqSrc = BuildFlow(seed: 9301);
+            aqSrc.Run.NightMode = 1;
+            aqSrc.Run.SetMaxHpPenalty(4);   // 顺带查"上限惩罚"有没有进文件（以前漏了）
+
+            RunSnapshot aqSnap = RunSnapshot.Capture(aqSrc.Run, 0f, 0f, 0f, 0f, null, null);
+            string aqText = SaveCodec.Encode(aqSnap);
+
+            Assert(aqText.Contains("night=1"), "AQ1 存档文本里写着这一局是黑夜（night=1）");
+
+            string aqErr;
+            RunSnapshot aqBack = SaveCodec.Decode(aqText, out aqErr);
+            Assert(aqBack != null && aqErr == null && aqBack.NightMode == 1,
+                   "AQ2 解码后仍然是黑夜（实测 "
+                   + (aqBack != null ? aqBack.NightMode.ToString() : "解码失败 " + aqErr) + "）");
+
+            // ——— 旧档：删掉 night 行，模拟 S113 之前存的档 ———
+            string aqLegacy = "";
+            string[] aqLines = aqText.Replace("\r\n", "\n").Split('\n');
+            for (int i = 0; i < aqLines.Length; i++)
+            {
+                if (aqLines[i].StartsWith("night=")) continue;
+                aqLegacy += aqLines[i] + "\n";
+            }
+
+            string aqLegacyErr;
+            RunSnapshot aqOld = SaveCodec.Decode(aqLegacy, out aqLegacyErr);
+            Assert(aqOld != null && aqOld.NightMode == -1,
+                   "AQ3 旧档（缺 night 行）解出来是 −1「没记」，而不是被当成白天 0（实测 "
+                   + (aqOld != null ? aqOld.NightMode.ToString() : "解码失败 " + aqLegacyErr) + "）");
+
+            // ——— 有明确值：按存档写回 ———
+            IRelicCatalog aqRelics = PrototypeContent.BuildRelics();
+            RunContext aqRun = new RunContext();
+            aqRun.RelicCatalog = aqRelics;
+            aqRun.SetBaseStats(PrototypeContent.PlayerMaxHp, PrototypeContent.EnergyPerTurn,
+                               PrototypeContent.HandSize);
+
+            string aqApplyErr = aqBack != null ? aqBack.ApplyTo(aqRun, aqRelics) : "解码失败";
+            Assert(aqApplyErr == null && aqRun.NightMode == 1,
+                   "AQ4 读档把黑夜写回 run（实测 " + aqRun.NightMode + "，错误 "
+                   + (aqApplyErr ?? "无") + "）");
+
+            // AQ6：上限惩罚（诅咒遗物的永久代价）也必须进文件。
+            // 它以前只在 Capture/ApplyTo 里存在，SaveCodec **根本没写这一行** ——
+            // 于是"被削掉的上限"读档就长回来了。这条守的就是那个洞。
+            Assert(aqText.Contains("hpPenalty=4") && aqRun.MaxHpPenalty == 4,
+                   "AQ6 上限惩罚跟着存档往返（文本 " + (aqText.Contains("hpPenalty=4") ? "有" : "缺")
+                   + "，读档后 " + aqRun.MaxHpPenalty + "）");
+
+            // ——— 没记录：**不覆盖**目标局已有的值 ———
+            // 这条是"旧档行为与从前一致"的落点：装配时按玩家设置定好的值必须留着。
+            RunContext aqDay = new RunContext();
+            aqDay.RelicCatalog = aqRelics;
+            aqDay.SetBaseStats(PrototypeContent.PlayerMaxHp, PrototypeContent.EnergyPerTurn,
+                               PrototypeContent.HandSize);
+            aqDay.NightMode = 0;                    // 装配时决定白天
+
+            string aqOldApplyErr = aqOld != null ? aqOld.ApplyTo(aqDay, aqRelics) : "解码失败";
+            Assert(aqOldApplyErr == null && aqDay.NightMode == 0,
+                   "AQ5 旧档（−1）不覆盖目标局已定的模式（实测 " + aqDay.NightMode + "）");
+        }
+
+        // ══════════════════════════════════════════════════════════
+        //  场景 CN：扩池与两个新机制（S103）
+        //
+        //  【为什么要专门钉"新效果种类"】盾击与清空弹匣各自读一份**别人写、自己读**的状态：
+        //  盾击读 Player.Block（谁在什么时候清它）、清空弹匣读 DiscardsThisTurn（谁在什么时候累加/清零）。
+        //  这两个读写点分散在 CombatState 里，接错一处都不会崩，只会让数字"看起来不对"——
+        //  而"看起来不对"是玩家唯一能报告的线索。
+        // ══════════════════════════════════════════════════════════
+        private static void ScenarioCN_ExpandedPools()
+        {
+            Banner("场景 CN · 扩池：新卡可用、盾击吃护甲、清空弹匣吃弃牌数");
+
+            ICardLibrary lib = PrototypeContent.BuildLibrary();
+            IEnemyCatalog enemies = PrototypeContent.BuildEnemies();
+            CombatFactory factory = new CombatFactory(lib);
+
+            // ——— CN1：池子真的变大了 ———
+            List<CharacterSpec> heroes = PrototypeContent.BuildCharacters();
+            int vowPool = -1, scavPool = -1;
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                if (heroes[i].Id == CharacterIds.Oathsworn) vowPool = heroes[i].CardPool.Count;
+                if (heroes[i].Id == CharacterIds.Scavenger) scavPool = heroes[i].CardPool.Count;
+            }
+
+            // 【为什么钉死具体数字】"加了 8 张"是这一轮的目的。数字写死之后，
+            // 以后谁把某张牌从池里删掉，这里会立刻红 —— 而不是等玩家发现"怎么老抽到同一张"。
+            Assert(vowPool == 24 && scavPool == 26,
+                   "CN1 扩池后 守誓者 24 / 拾荒者 26 —— 实测 " + vowPool + " / " + scavPool);
+
+            // ——— CN2：16 张新卡都能在卡库里查到，且都有升级版 ———
+            string[] newCards =
+            {
+                CardIds.ShieldBash, CardIds.Bedrock, CardIds.WideSwing, CardIds.ThornWall,
+                CardIds.BloodOath, CardIds.IronVigil, CardIds.Hammerfall, CardIds.LastStand,
+                CardIds.EmptyMag, CardIds.Screech, CardIds.Rummage, CardIds.Patchwork,
+                CardIds.Whetstone, CardIds.Sift, CardIds.JunkSling, CardIds.SalvageRun,
+            };
+
+            int cn2Missing = 0;
+            int cn2NoUpgrade = 0;
+            string cn2Detail = "";
+
+            for (int i = 0; i < newCards.Length; i++)
+            {
+                CardSpec spec;
+                if (!lib.TryGet(newCards[i], out spec) || spec == null)
+                {
+                    cn2Missing++;
+                    cn2Detail += " 缺 " + newCards[i];
+                    continue;
+                }
+
+                CardSpec upgraded;
+                bool hasUpgrade = !string.IsNullOrEmpty(spec.UpgradedIntoId)
+                                  && lib.TryGet(spec.UpgradedIntoId, out upgraded)
+                                  && upgraded != null;
+
+                if (!hasUpgrade)
+                {
+                    cn2NoUpgrade++;
+                    cn2Detail += " 无升级版 " + newCards[i];
+                }
+            }
+
+            Assert(cn2Missing == 0 && cn2NoUpgrade == 0,
+                   "CN2 ★16 张新卡都在库里、且都能升级（缺升级版 = 休息处点它没反应）—— "
+                   + cn2Missing + " / " + cn2NoUpgrade + cn2Detail);
+
+            // ——— CN3：盾击把护甲变成伤害，并且真的消耗掉 ———
+            List<EnemySpec> solo = enemies.Resolve(new[] { EnemyIds.Slime });
+            EncounterSpec probe = new EncounterSpec("probe_s103", 60, 5, new List<string>(), solo);
+
+            CombatState bash = factory.Create(probe, seed: 1031, energyPerTurn: 5);
+            bash.BeginCombat(new EventSink());
+            bash.BeginPlayerTurn(new EventSink());
+            CardResolver resolver = factory.CreateResolver();
+
+            bash.Player.Block = 12;                       // 必须在 BeginPlayerTurn 之后 —— 它会清零
+            int bashHp0 = bash.FirstLivingEnemy().Hp;
+
+            CardInstance bashCard = new CardInstance(9101, CardIds.ShieldBash);
+            bash.AddToHand(bashCard);
+            resolver.ResolvePlayCard(bash, bashCard, bash.FirstLivingEnemy().Id);
+
+            int bashDealt = bashHp0 - bash.FirstLivingEnemy().Hp;
+            Assert(bashDealt == 12 && bash.Player.Block == 0,
+                   "CN3 ★盾击：12 点护甲 → 12 点伤害并清空护甲（实测伤害 " + bashDealt
+                   + "，剩余护甲 " + bash.Player.Block + "）");
+
+            // ——— CN4：盾击+ 多 4 点固定伤害 ———
+            CombatState bashPlus = factory.Create(probe, seed: 1032, energyPerTurn: 5);
+            bashPlus.BeginCombat(new EventSink());
+            bashPlus.BeginPlayerTurn(new EventSink());
+            bashPlus.Player.Block = 12;
+
+            int plusHp0 = bashPlus.FirstLivingEnemy().Hp;
+            CardInstance bashPlusCard = new CardInstance(9102, CardIds.ShieldBashPlus);
+            bashPlus.AddToHand(bashPlusCard);
+            resolver.ResolvePlayCard(bashPlus, bashPlusCard, bashPlus.FirstLivingEnemy().Id);
+
+            int plusDealt = plusHp0 - bashPlus.FirstLivingEnemy().Hp;
+            Assert(plusDealt == 16,
+                   "CN4 盾击+：12 甲 + 4 = 16 伤害（实测 " + plusDealt + "）");
+
+            // ——— CN5：清空弹匣按"本回合已弃数"加伤 ———
+            CombatState mag = factory.Create(probe, seed: 1033, energyPerTurn: 5);
+            mag.BeginCombat(new EventSink());
+            mag.BeginPlayerTurn(new EventSink());
+            mag.DiscardsThisTurn = 2;
+
+            int magHp0 = mag.FirstLivingEnemy().Hp;
+            CardInstance magCard = new CardInstance(9103, CardIds.EmptyMag);
+            mag.AddToHand(magCard);
+            resolver.ResolvePlayCard(mag, magCard, mag.FirstLivingEnemy().Id);
+
+            int magDealt = magHp0 - mag.FirstLivingEnemy().Hp;
+            int magWant = 5 + Yx3d.Logic.DamageFromDiscardsExecutor.PerDiscard * 2;
+
+            Assert(magDealt == magWant,
+                   "CN5 ★清空弹匣：弃过 2 张 ⇒ 5 + 4×2 = " + magWant + " 点（实测 " + magDealt + "）");
+
+            // ——— CN6：弃牌计数只认主动弃牌，回合结束的整手弃置不算 ———
+            //
+            // 【这条最重要】如果 DiscardHand 也累加，那这张牌在每回合开局就白拿 5 张的加成 ——
+            // "我攒的弃牌"变成"系统帮我攒的"，整张牌的意义就没了。
+            CombatState counter = factory.Create(probe, seed: 1034, energyPerTurn: 5);
+            counter.BeginCombat(new EventSink());
+            counter.BeginPlayerTurn(new EventSink());
+
+            int counterBefore = counter.DiscardsThisTurn;
+            counter.DiscardHand();                        // 回合结束的整手弃置
+            int counterAfterHand = counter.DiscardsThisTurn;
+            counter.MoveToDiscard(new CardInstance(9104, CardIds.Strike));
+            int counterAfterActive = counter.DiscardsThisTurn;
+
+            Assert(counterBefore == 0 && counterAfterHand == 0 && counterAfterActive == 1,
+                   "CN6 ★弃牌计数只认主动弃牌：开局 " + counterBefore
+                   + " → 整手弃置后 " + counterAfterHand + "（应仍 0）→ 主动弃 1 张后 "
+                   + counterAfterActive + "（应 1）");
+
+            // ——— CN7：新回合从 0 开始 ———
+            counter.BeginPlayerTurn(new EventSink());
+            Assert(counter.DiscardsThisTurn == 0,
+                   "CN7 ★每个回合开始时弃牌计数清零（实测 " + counter.DiscardsThisTurn + "）");
+        }
+
+        /// <summary>两个 id 列表内容完全一样？（顺序也算 —— 起手牌组是有序的）</summary>
+        private static bool SameIdList(List<string> x, List<string> y)
+        {
+            if (x == null || y == null) return x == y;
+            if (x.Count != y.Count) return false;
+            for (int i = 0; i < x.Count; i++)
+            {
+                if (x[i] != y[i]) return false;
+            }
+            return true;
+        }
+
         /// <summary>
         /// 场景 Y · 遗物的数据形态（S26）。
         ///
@@ -5045,13 +6600,21 @@ namespace Yx3d.Headless
             List<RelicDefinition> defs = PrototypeContent.BuildRelicDefinitions();
 
             // ——— Y1：件数 ———
-            Assert(defs.Count == 6, "Y1 代码表给出六件遗物 —— 实测 " + defs.Count);
+            Assert(defs.Count == 18, "Y1 代码表给出十八件遗物 —— 实测 " + defs.Count);
 
             // ——— Y2：id 与顺序 ———
             string[] expected = new string[]
             {
                 RelicIds.WornAmulet, RelicIds.BrassLantern, RelicIds.WidePouch,
                 RelicIds.IronRing, RelicIds.ThornCharm, RelicIds.HuntersMark,
+                RelicIds.TacticalNotes, RelicIds.ThickHide,
+                // S62 追加的六件 —— **顺序也是数据**，追加只能往后放
+                RelicIds.CleftMask, RelicIds.WarDrum, RelicIds.PatchCloak,
+                RelicIds.LinenWrap, RelicIds.GravelPouch, RelicIds.WatchBell,
+                // S92 追加的三件诅咒遗物 —— 同样只能往后放
+                RelicIds.Bloodrage, RelicIds.EmberHeart, RelicIds.BoneBelt,
+                // S113 黑夜契约（不可掉落 / 不可移除 / 效果在宿主）
+                RelicIds.NightPact,
             };
 
             bool orderOk = defs.Count == expected.Length;
@@ -5062,13 +6625,15 @@ namespace Yx3d.Headless
                     if (defs[i].Id != expected[i]) { orderOk = false; break; }
                 }
             }
-            Assert(orderOk, "Y2 六件的 id 与顺序都稳定（掉落按表顺序洗牌，顺序变了同种子会开出别的遗物）");
+            Assert(orderOk, "Y2 十八件的 id 与顺序都稳定（掉落按表顺序洗牌，顺序变了同种子会开出别的遗物）");
 
             // ——— Y3~Y5：每件的载荷与文案 ———
             int empty = 0;
             int setupCount = 0;
             int combatCount = 0;
             int damageCount = 0;
+            int turnEndCount = 0;      // S92
+            int combatEndCount = 0;    // S92
             int textMissing = 0;
 
             for (int i = 0; i < defs.Count; i++)
@@ -5077,24 +6642,45 @@ namespace Yx3d.Headless
 
                 bool hasCombat = false;
                 bool hasDamage = false;
+                bool hasTurnEnd = false;
+                bool hasCombatEnd = false;
                 for (int h = 0; h < def.Hooks.Count; h++)
                 {
-                    if (def.Hooks[h].Kind == RelicHookKind.CombatStartBlock) hasCombat = true;
-                    else hasDamage = true;
+                    // 【口径】"战斗开始"这一类现在有三种（护甲 / 荆棘 / 抽牌）。
+                    // 原来只认 CombatStartBlock，于是荆棘护符和战术笔记被算成"伤害类"，
+                    // Y4 的时机覆盖统计会随加钩子而漂移 —— 数字变了不代表时机拆错了。
+                    // 【S62】判断改为问 RelicBuilder 本人 —— 这里再写一遍枚举或运算，
+                    // 加一种新战斗钩子时就会漏（漏了表现为"数字漂了"，不是编译错）。
+                    RelicHookKind kind = def.Hooks[h].Kind;
+                    if (RelicBuilder.IsCombatHook(kind)) hasCombat = true;
+                    else if (RelicBuilder.IsDamageHook(kind)) hasDamage = true;
+                    else if (RelicBuilder.IsTurnEndHook(kind)) hasTurnEnd = true;
+                    else hasCombatEnd = true;
                 }
 
-                if (def.Stats.Count == 0 && !hasCombat && !hasDamage) empty++;
+                // HostDriven 的遗物效果在宿主里（目前只有夜行契约）—— 它没有载荷是**设计**，
+                // 不是"忘了填"。所以不参与"空壳"计数，但仍要有人名与描述（Y5 管）。
+                if (!def.HostDriven && def.Stats.Count == 0 && !hasCombat && !hasDamage
+                    && !hasTurnEnd && !hasCombatEnd) empty++;
                 if (def.Stats.Count > 0) setupCount++;
                 if (hasCombat) combatCount++;
                 if (hasDamage) damageCount++;
+                if (hasTurnEnd) turnEndCount++;
+                if (hasCombatEnd) combatEndCount++;
 
                 if (string.IsNullOrEmpty(def.DisplayName) || string.IsNullOrEmpty(def.Description)) textMissing++;
             }
 
-            Assert(empty == 0, "Y3 没有空壳遗物（每件至少一条开局修正或钩子）—— 空的资产能被加载，但玩家拿了不会有任何反应");
-            Assert(setupCount == 3 && combatCount == 1 && damageCount == 2,
-                   "Y4 三个时机都覆盖到：开局 " + setupCount + " / 战斗 " + combatCount + " / 伤害 " + damageCount
-                   + "（一条时机都没覆盖的遗物表，测不出时机拆错）");
+            Assert(empty == 0, "Y3 没有空壳遗物（每件至少一条开局修正或钩子；HostDriven 的除外，它有宿主结算）"
+                   + "—— 空的资产能被加载，但玩家拿了不会有任何反应");
+            // 【S92】时机从三个变成五个（新增"回合结束"与"战斗结束"）。
+            // 这五个桶必须**各自非零**，否则新时机的装配（RelicBuilder 里那四个 has*）
+            // 漏一处就会表现为"这件遗物拿了没反应"，而不报错。
+            Assert(setupCount >= 6 && combatCount >= 8 && damageCount >= 2
+                   && turnEndCount >= 1 && combatEndCount >= 1,
+                   "Y4 五个时机都覆盖到：开局 " + setupCount + " / 战斗开始 " + combatCount
+                   + " / 伤害 " + damageCount + " / 回合结束 " + turnEndCount
+                   + " / 战斗结束 " + combatEndCount + "（一条时机都没覆盖的遗物表，测不出时机拆错）");
             Assert(textMissing == 0, "Y5 每件都有显示名与描述（HUD 直接显示，空串会渲染成「遗物 · 」）");
 
             // ——— Y6~Y10：坏数据必须当场炸 ———
@@ -5123,10 +6709,10 @@ namespace Yx3d.Headless
             Assert(Throws(delegate
                    {
                        RelicDefinition bad = MakeProbeDef("probe_bad_value");
-                       bad.Hooks.Add(new RelicHookDef { Kind = RelicHookKind.Thorn, Magnitude = 0 });
+                       bad.Hooks.Add(new RelicHookDef { Kind = RelicHookKind.CombatStartThorns, Magnitude = 0 });
                        RelicBuilder.Build(bad);
                    }),
-                   "Y9 钩子数值为 0 / 负数抛异常（0 点反伤会被装上去，然后每场战斗安静地什么都不做）");
+                   "Y9 钩子数值为 0 / 负数抛异常（0 层荆棘会被装上去，然后每场战斗安静地什么都不做）");
 
             Assert(Throws(delegate
                    {
@@ -5330,6 +6916,1671 @@ namespace Yx3d.Headless
             Assert(allMatch,
                    "Z12 ★试算与真实伤害管线在 7 组状态组合下完全一致"
                    + (worst != null ? "　首个不一致：" + worst : ""));
+
+            // ——— Z13~Z18：敌人"对自己"的招式必须作用于它自己 ———
+            //
+            // 【为什么这一组必须有】敌人出牌走 ResolveEnemyAction，它传进去的 target 是**玩家**，
+            // 而且不经过 ResolveTarget。所以 TargetKind.Self 的招式（「蜷缩护刺」加荆棘、
+            // 「鼓胀」加力量）效果全落到玩家身上：
+            //   · 玩家身上出现 3 层荆棘 → 玩家打敌人反而自己被扎（表现像"这个敌人有荆棘"，其实是自己有）
+            //   · 敌人的力量加给玩家 → 玩家的伤害莫名变高
+            // 不报错、不崩，只是把敌人的自增益变成对你的增益 —— 最像"设计如此"的那种 bug，
+            // 而且没有任何现有断言会红。这一组钉的就是它。
+            List<EnemySpec> soloThorn = enemies.Resolve(new[] { EnemyIds.Thornback });
+            EncounterSpec thornProbe = new EncounterSpec("probe_thorn_solo", 60, 5, new List<string>(), soloThorn);
+            CombatState ts = factory.Create(thornProbe, seed: 7, energyPerTurn: 3);
+            ts.BeginCombat(new EventSink());
+            ts.BeginPlayerTurn(new EventSink());     // Turn = 1
+
+            EnemyIntent ti1 = ts.PreviewIntent(ts.Enemies[0], lib);
+            Assert(ti1.Exists && ti1.CardId == "thornback_curl",
+                   "Z13 荆棘守卫第 1 回合预告「蜷缩护刺」（不攻击的那一拍）—— 实测 " + (ti1.CardName ?? "?"));
+
+            RunOneEnemyTurn(ts, factory, lib);
+            Assert(ts.Enemies[0].GetStatus(StatusKind.Thorns) == 3,
+                   "Z14 ★「蜷缩护刺」的 3 层荆棘加在**敌人自己**身上 —— 实测 "
+                   + ts.Enemies[0].GetStatus(StatusKind.Thorns) + " 层");
+            Assert(ts.Player.GetStatus(StatusKind.Thorns) == 0,
+                   "Z15 ★玩家身上没有荆棘（Self 招式曾经把状态加到玩家头上）—— 实测 "
+                   + ts.Player.GetStatus(StatusKind.Thorns) + " 层");
+
+            ts.BeginPlayerTurn(new EventSink());     // Turn = 2
+            EnemyIntent ti2 = ts.PreviewIntent(ts.Enemies[0], lib);
+            Assert(ti2.CardId == "thornback_ram",
+                   "Z16 第 2 回合换到「带刺冲撞」—— 实测 " + (ti2.CardName ?? "?"));
+
+            ts.BeginPlayerTurn(new EventSink());     // Turn = 3（仍未半血）
+            EnemyIntent ti3 = ts.PreviewIntent(ts.Enemies[0], lib);
+            Assert(ti3.CardId == "thornback_curl",
+                   "Z17 ★第 3 回合回到第一张：轮转是**循环**，不是「打完最后一张就一直打它」—— 实测 "
+                   + (ti3.CardName ?? "?"));
+
+            // 半血阈值：26 的 50% = 13，设成 12 已在阈值下
+            ts.Enemies[0].Hp = 12;
+            EnemyIntent ti4 = ts.PreviewIntent(ts.Enemies[0], lib);
+            Assert(ti4.CardId == "thornback_ram",
+                   "Z18 ★半血后只剩「带刺冲撞」（暴走表生效）—— 实测 " + (ti4.CardName ?? "?"));
+
+            ts.BeginPlayerTurn(new EventSink());     // Turn = 4，仍半血
+            EnemyIntent ti5 = ts.PreviewIntent(ts.Enemies[0], lib);
+            Assert(ti5.CardId == "thornback_ram",
+                   "Z19 半血后不论第几回合都用暴走表 —— 实测 " + (ti5.CardName ?? "?"));
+
+            // ——— Z20~Z22：同一件事，但走**真实阶段机** ———
+            //
+            // 【为什么 Z13~Z19 还不够】那几条用手动 BeginPlayerTurn 递增回合，
+            // 证明的是"索引算法对"。可 Turn 是 TurnStartPhase 调 BeginPlayerTurn 递增的 ——
+            // 如果某一轮阶段被跳过、或者一帧里 +2，实际游戏里的轮转就和断言不一致，
+            // 而断言永远绿。玩家看到的"第 2 回合后就一直攻击"正是这类"逻辑对、接线错"。
+            // 这一组走完整链路：玩家结束回合 → 回合结束 → 敌人回合 → 清算 → 回合开始。
+            GameFlow tf = BuildFlow(seed: 31);
+            EnterCombatAt(tf, NodeIds.EnemyNode, "thorn_solo");
+            CombatManager tm = tf.Combat.Manager;
+            CombatState tst = tm != null ? tm.State : null;
+
+            Assert(tst != null && tst.Enemies.Count > 0,
+                   "Z20 能直接进「荆棘守卫单挑」这场遭遇（后两条的前提）");
+
+            if (tst != null && tst.Enemies.Count > 0)
+            {
+                CombatantState te = tst.Enemies[0];
+                string[] seenCards = new string[3];
+                string seenTurns = "";
+
+                for (int r = 0; r < 3; r++)
+                {
+                    te.Hp = te.MaxHp;      // 人为保持满血：把"半血暴走"这个变量排除掉
+
+                    seenTurns += (r == 0 ? "" : " ") + tst.Turn;
+                    seenCards[r] = tst.PreviewIntent(te, tf.Library).CardId;
+
+                    tf.Combat.Actions.RequestEndTurn("z20");
+                    for (int guard = 0; guard < 900; guard++)
+                    {
+                        tf.Modes.Step(1f / 60f);
+                        tf.Modes.Commit();
+
+                        if (tf.Combat.Manager == null || tf.Combat.Manager.State == null) break;
+                        if (tf.Combat.Manager.PlayerTurnActive) break;
+                    }
+                }
+
+                Assert(seenTurns == "1 2 3",
+                       "Z21 ★真实阶段机下回合数逐轮 +1（不跳号、不卡住）—— 实测「" + seenTurns + "」");
+
+                Assert(seenCards[0] == "thornback_curl" && seenCards[1] == "thornback_ram"
+                       && seenCards[2] == "thornback_curl",
+                       "Z22 ★真实阶段机下三轮 = 蜷缩 / 冲撞 / 蜷缩（满血时第 2 回合本来就该撞，"
+                       + "第 3 回合必须回到不攻击的那一拍）—— 实测 "
+                       + (seenCards[0] ?? "?") + " / " + (seenCards[1] ?? "?") + " / "
+                       + (seenCards[2] ?? "?"));
+            }
+
+            // ——— AG1~AG7：S49 六张新卡 + 两件新遗物 ———
+            //
+            // 【为什么这一组必须在】新效果（破甲/净化）、新状态（加固）、新钩子（战斗抽牌）
+            // 出问题时**全部是静默的**：破甲不清零、净化把力量一起清了、加固每回合不加甲、
+            // 遗物抽的牌被"补满手牌"吃掉 —— 没有一条会报错，只会让某张卡"感觉没用"。
+            List<EnemySpec> agSolo = enemies.Resolve(new[] { EnemyIds.Slime });
+            EncounterSpec agSpec = new EncounterSpec("probe_s49", 60, 5, new List<string>(), agSolo);
+            CombatState ag = factory.Create(agSpec, seed: 13, energyPerTurn: 3);
+            ag.BeginCombat(new EventSink());
+            ag.BeginPlayerTurn(new EventSink());
+
+            CardResolver agResolver = factory.CreateResolver();
+
+            CardSpec agSunder, agCleanse, agFortify, agDrain;
+            // 用非短路写法：&& 会让编译器无法确认后面的 out 一定被赋值（CS0165）
+            bool agAllFound = lib.TryGet(CardIds.Sunder, out agSunder);
+            agAllFound &= lib.TryGet(CardIds.Cleanse, out agCleanse);
+            agAllFound &= lib.TryGet(CardIds.Fortify, out agFortify);
+            agAllFound &= lib.TryGet(CardIds.Drain, out agDrain);
+
+            Assert(agAllFound,
+                   "AG1 六张新卡都在卡库里（id 写错的话这里先红，而不是玩到一半发现少一张）");
+
+            if (agAllFound)
+            {
+                // AG2 破甲：8 甲 -> 0，而且这一击全额打进血
+                // 【顺序是关键】打破甲在前、伤害在后。反过来伤害会先被 8 甲吃掉，只剩 0。
+                CombatantState agFoe = ag.Enemies[0];
+                agFoe.Block = 8;
+                int agFoeHp = agFoe.Hp;
+                agResolver.ResolveEnemyAction(new EventSink(), ag.Player, agSunder, agFoe);
+                Assert(agFoe.Block == 0 && agFoe.Hp == agFoeHp - 6,
+                       "AG2 ★破甲：先清 8 点护甲、再打 6 点全额 —— 实测 甲 " + agFoe.Block
+                       + "，血 " + agFoeHp + " → " + agFoe.Hp);
+
+                // AG3 / AG4 净化：清负面，但**不动**力量
+                ag.Player.AddStatus(StatusKind.Weak, 2);
+                ag.Player.AddStatus(StatusKind.Vulnerable, 1);
+                ag.Player.AddStatus(StatusKind.Strength, 3);
+                agResolver.ResolveEnemyAction(new EventSink(), ag.Player, agCleanse, ag.Player);
+
+                Assert(ag.Player.GetStatus(StatusKind.Weak) == 0
+                       && ag.Player.GetStatus(StatusKind.Vulnerable) == 0,
+                       "AG3 ★净化清掉虚弱 / 易伤 —— 实测 虚弱 " + ag.Player.GetStatus(StatusKind.Weak)
+                       + " / 易伤 " + ag.Player.GetStatus(StatusKind.Vulnerable));
+
+                Assert(ag.Player.GetStatus(StatusKind.Strength) == 3,
+                       "AG4 ★净化**不**清力量（自己攒出来的资产不该被一张牌抹掉）—— 实测 "
+                       + ag.Player.GetStatus(StatusKind.Strength));
+
+                // AG5 加固：打出铁壁后，下回合开场自动拿到 2 点护甲
+                agResolver.ResolveEnemyAction(new EventSink(), ag.Player, agFortify, ag.Player);
+                ag.Player.Block = 0;                      // 模拟"回合结束被清甲"
+                ag.BeginPlayerTurn(new EventSink());
+                Assert(ag.Player.GetStatus(StatusKind.Fortify) == 2 && ag.Player.Block == 2,
+                       "AG5 ★加固：每回合开场 +2 护甲 —— 实测 层数 "
+                       + ag.Player.GetStatus(StatusKind.Fortify) + "，护甲 " + ag.Player.Block);
+
+                // AG6 饮血：8 伤 + 回 4
+                CombatState ag2 = factory.Create(agSpec, seed: 17, energyPerTurn: 3);
+                ag2.BeginCombat(new EventSink());
+                ag2.BeginPlayerTurn(new EventSink());
+                ag2.Player.Hp = 40;                       // 留出回血空间，避免被上限截断掩盖问题
+                int ag2FoeHp = ag2.Enemies[0].Hp;
+                agResolver.ResolveEnemyAction(new EventSink(), ag2.Player, agDrain, ag2.Enemies[0]);
+                Assert(ag2.Enemies[0].Hp == ag2FoeHp - 8 && ag2.Player.Hp == 44,
+                       "AG6 ★饮血：8 伤 + 回 4 —— 实测 敌人 " + ag2FoeHp + " → " + ag2.Enemies[0].Hp
+                       + "，自己 40 → " + ag2.Player.Hp);
+            }
+
+            // ——— AH1：每种效果都必须有中文说明（卡面文案不许漏） ———
+            //
+            // 【为什么要有这一条】S49 加了 RemoveBlock / Cleanse 两个效果，忘了补 CardText，
+            // 于是破甲卡和净化卡的卡面上直接印着 `RemoveBlock(0)` —— 玩家看到的是英文枚举名。
+            // 这种漏法**不会报错**：代码全对、测试全绿，只是界面看起来像没做完。
+            // 用反射遍历枚举，以后加新效果忘了写中文，这里会立刻红。
+            EffectKind[] allKinds = (EffectKind[])System.Enum.GetValues(typeof(EffectKind));
+            List<string> noChinese = new List<string>();
+
+            for (int i = 0; i < allKinds.Length; i++)
+            {
+                string desc = CardText.Describe(new EffectSpec(allKinds[i], 3), TargetKind.Self);
+
+                bool hasCjk = false;
+                bool hasAsciiLetter = false;
+
+                if (!string.IsNullOrEmpty(desc))
+                {
+                    for (int c = 0; c < desc.Length; c++)
+                    {
+                        char ch = desc[c];
+                        if (ch >= 0x4E00 && ch <= 0x9FFF) hasCjk = true;
+                        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) hasAsciiLetter = true;
+                    }
+                }
+
+                // 兜底文案 = 漏写（不是"写了个英文"，而是"根本没写"）
+                if (desc != null && desc.Contains("暂无说明")) hasCjk = false;
+
+                if (!hasCjk || hasAsciiLetter)
+                {
+                    noChinese.Add(allKinds[i] + " → \"" + (desc ?? "null") + "\"");
+                }
+            }
+
+            Assert(noChinese.Count == 0,
+                   "AH1 ★每种效果都有中文说明（卡面不许出现英文枚举名）"
+                   + (noChinese.Count > 0 ? "　缺的是 " + string.Join(" / ", noChinese.ToArray()) : ""));
+
+            // ——— AH2 / AH3：多段伤害的文案 ———
+            //
+            // 【钉的是什么】「双刃」是两个 Damage(4)，卡面必须写成「造成 4 点伤害 ×2」。
+            // 两条错法都要拦住：
+            //   ① 写成两行「造成 4 点伤害 / 造成 4 点伤害」—— 像排版错误，也看不出是打两次
+            //   ② 合并成「造成 8 点伤害」—— 更糟：那是**错的**。两段各自结算护甲、各自触发荆棘，
+            //      玩家对着荆棘守卫用一记"8 点"却挨两次反伤，会觉得游戏在乱扣血。
+            CardSpec twinProbe;
+            if (lib.TryGet(CardIds.TwinCut, out twinProbe))
+            {
+                string twinText = CardText.Detailed(twinProbe);
+
+                Assert(!twinText.Contains("\n") && twinText.Contains("×2"),
+                       "AH2 ★多段伤害合并成「造成 4 点伤害 ×2」（不写成两行、也不加总）—— 实测「"
+                       + twinText.Replace("\n", " ⏎ ") + "」");
+            }
+
+            // 不同数值的两段**不许**合并：4 + 6 合成 "×2" 会被读成"两段都是 4 点"
+            CardSpec mixedProbe = new CardSpec("probe_mixed", "探针", 1, CardCategory.Combat,
+                CardType.Attack, TargetKind.EnemySingle, new[]
+                {
+                    new EffectSpec(EffectKind.Damage, 4),
+                    new EffectSpec(EffectKind.Damage, 6),
+                });
+            string mixedText = CardText.Detailed(mixedProbe);
+
+            Assert(!mixedText.Contains("×"),
+                   "AH3 ★数值不同的两段伤害不合并（4 与 6 合成 ×2 会被读成\"都打 4 点\"）—— 实测「"
+                   + mixedText.Replace("\n", " ⏎ ") + "」");
+
+            // ——— AH4：「翻检」的卡面必须说明它干什么 ———
+            //
+            // 它的 Effects 是空的（产出是"一次选择请求"，详情在 DiscoverPoolId 指向的卡池上），
+            // 所以 CardText 原来直接返回"（无效果）"—— 而它是**起始牌组里的牌**，
+            // 玩家开局手上就有一张写着"无效果"的牌。
+            CardSpec discoverProbe;
+            if (lib.TryGet(CardIds.Discover, out discoverProbe))
+            {
+                string discoverText = CardText.Detailed(discoverProbe);
+                Assert(!discoverText.Contains("无效果") && discoverText.Length >= 8,
+                       "AH4 ★「翻检」卡面要说明它干什么（空 Effects 不等于没有效果）—— 实测「"
+                       + discoverText + "」");
+            }
+
+            // ——— AH5：卡面文本必须放得下（4 行以内） ———
+            //
+            // 【为什么钉这个】卡面描述区 83 px、15 号字，实际能放 3~4 行、每行约 10 个汉字，
+            // 超出部分被 Truncate **直接截掉**——玩家看到的是一句断在半截的话，
+            // 而代码里一切正常。这条线同时是"该不该上关键词系统"的判据：
+            // 一旦有卡压不进 4 行，就该把重复的机制词抽成关键词，而不是把字缩得更小。
+            //
+            // 估算方式：中文按 1 个字宽、ASCII 按半个；每行容 10 个字宽（=20 半宽）。
+            List<string> tooWide = new List<string>();
+            foreach (CardSpec cs in lib.All)
+            {
+                string ct = CardText.Detailed(cs);
+                if (ct == "（无效果）" || ct.Length == 0) continue;
+
+                int lines = 0;
+                string[] segs = ct.Split('\n');
+                for (int g = 0; g < segs.Length; g++)
+                {
+                    int halfWidth = 0;
+                    for (int c = 0; c < segs[g].Length; c++)
+                        halfWidth += segs[g][c] < 128 ? 1 : 2;
+
+                    lines += System.Math.Max(1, (halfWidth + 19) / 20);
+                }
+
+                if (lines > 4) tooWide.Add(cs.Id + "（约 " + lines + " 行）");
+            }
+
+            Assert(tooWide.Count == 0,
+                   "AH5 ★卡面描述放得下（≤4 行，超出会被 Truncate 截断）"
+                   + (tooWide.Count > 0 ? "　超长：" + string.Join(" / ", tooWide.ToArray()) : ""));
+
+            // ——— AI1~AI4：能力牌 / 消耗牌打出后必须"本场离场" ———
+            //
+            // 【为什么这一组必须有】所有牌原来都走 MoveToDiscard，能力牌也不例外 ——
+            // 于是「锋锐」（力量 +2）抽牌堆空了会被洗回来，每两回合白拿 2 点力量。
+            // 470 条断言一条都没抓到它：它们只检查"效果有没有生效"，不检查"牌去了哪"。
+            // 这是典型的"结算正确、规则错误"，而且玩家很难说清哪里不对，
+            // 只会觉得"这游戏好像哪里怪怪的"。
+            List<EnemySpec> aiSolo = enemies.Resolve(new[] { EnemyIds.Slime });
+            EncounterSpec aiSpec = new EncounterSpec("probe_s54", 60, 5, new List<string>(), aiSolo);
+
+            CombatState ai = factory.Create(aiSpec, seed: 53, energyPerTurn: 5);
+            ai.BeginCombat(new EventSink());
+            ai.BeginPlayerTurn(new EventSink());
+
+            CardResolver aiResolver = factory.CreateResolver();
+
+            // AI1 能力牌：手牌 → 消耗堆（不进弃牌堆）
+            CardInstance aiEdge = new CardInstance(9001, CardIds.Edge);
+            ai.AddToHand(aiEdge);
+            int aiExhaustBefore = ai.ExhaustPile.Count;
+
+            aiResolver.ResolvePlayCard(ai, aiEdge, null);
+
+            Assert(!ai.Hand.Contains(aiEdge)
+                   && !ai.DiscardPile.Contains(aiEdge)
+                   && ai.ExhaustPile.Count == aiExhaustBefore + 1,
+                   "AI1 ★能力牌打出后离场（不进弃牌堆）—— 手牌 "
+                   + ai.Hand.Contains(aiEdge) + " / 弃牌堆 " + ai.DiscardPile.Contains(aiEdge)
+                   + " / 消耗堆 " + ai.ExhaustPile.Count);
+
+            // AI2 普通牌：照旧进弃牌堆
+            CardInstance aiStrike = new CardInstance(9002, CardIds.Strike);
+            ai.AddToHand(aiStrike);
+            aiResolver.ResolvePlayCard(ai, aiStrike, ai.FirstLivingEnemy().Id);
+
+            Assert(ai.DiscardPile.Contains(aiStrike) && !ai.ExhaustPile.Contains(aiStrike),
+                   "AI2 普通攻击牌仍进弃牌堆（离场只对能力牌与消耗牌生效）");
+
+            // AI3 洗牌不能把离场的牌带回来
+            ai.DrawPile.Clear();                       // 强制下一次抽牌触发洗牌
+            ai.Draw(new EventSink(), 1);
+
+            bool aiRevived = false;
+            for (int i = 0; i < ai.DrawPile.Count; i++)
+            {
+                if (ai.DrawPile[i].DefId == CardIds.Edge) { aiRevived = true; break; }
+            }
+
+            Assert(!aiRevived,
+                   "AI3 ★洗牌不会把离场的牌洗回抽牌堆（否则能力牌 = 每两回合白拿一次力量）");
+
+            // AI4 消耗牌：数据上真标了 Exhaust，卡面也写清了代价
+            CardSpec aiTerminate;
+            if (lib.TryGet(CardIds.Terminate, out aiTerminate))
+            {
+                Assert(aiTerminate.Exhaust,
+                       "AI4a 「终结」标了消耗 —— 不标的话它就是一张 2 费 20 伤的普通牌");
+
+                Assert(CardText.Detailed(aiTerminate).Contains("消耗"),
+                       "AI4b ★消耗牌卡面必须写出代价（藏起来等于骗玩家）—— 实测「"
+                       + CardText.Detailed(aiTerminate).Replace("\n", " ⏎ ") + "」");
+            }
+
+            // ——— AJ1：血条填充不许超出槽宽 ———
+            //
+            // 【钉的是什么】S56 之前，深色槽按 PlateW - 20（200 宽）做，
+            // 而填充按 PlateW - 4（216 宽）算 —— 满血时血条比槽还宽 16 px，
+            // 视觉上就是"血条戳出了边框"。两处各自算宽度，改一处必然不同步。
+            // 现在两者都来自 EnemyPlateMath，这条断言守住"上限不超过槽"。
+            float ajFull = EnemyPlateMath.FillWidth(1f);
+            float ajOver = EnemyPlateMath.FillWidth(1.5f);      // 越界输入必须被夹住
+            float ajZero = EnemyPlateMath.FillWidth(0f);
+
+            Assert(ajFull <= EnemyPlateMath.TrackW && ajFull > 0f
+                   && System.Math.Abs(ajOver - ajFull) < 0.001f
+                   && ajZero == 0f,
+                   "AJ1 ★血条满血宽度不超过槽宽（曾经 216 > 200，血条戳出边框）—— 实测 满血 "
+                   + ajFull.ToString("F1") + " / 槽 " + EnemyPlateMath.TrackW.ToString("F1"));
+
+            // ——— AK1~AK6：从手牌选牌（跨帧的待办） ———
+            //
+            // 【为什么这一组特别重要】这是本作第一个**跨帧**的卡效果：
+            // 牌打完了，但"还欠玩家一次选牌"。这类机制错了以后表现很怪 ——
+            // 要么卡住不能出牌（死锁），要么代价可以跳过（消耗牌变成免费），
+            // 而且都不会报错。两条规则（Exactly / AtMost）必须各钉一条。
+            GameFlow akFlow = BuildFlow(seed: 61);
+            CombatManager akM = EnterCombat(akFlow);
+            CombatState ak = akM != null ? akM.State : null;
+
+            Assert(ak != null, "AK0 能进战斗（后面几条的前提）");
+
+            if (ak != null)
+            {
+                // AK1 打出「弃械」：抽 2 张先执行，然后挂一个"还欠 1 张"的待办
+                CardInstance akForfeit = new CardInstance(9101, CardIds.Forfeit);
+                ak.AddToHand(akForfeit);
+                int akHandBefore = ak.Hand.Count;
+                int akExhaustBefore = ak.ExhaustPile.Count;
+
+                string akWhy;
+                bool akPlayed = akM.TryPlayCard(akForfeit.Uid, null, out akWhy);
+
+                Assert(akPlayed && akM.HasPendingHandPick && akM.HandPickLeft == 1,
+                       "AK1 ★「弃械」打出后挂一个「还要选 1 张」的待办 —— 实测 played=" + akPlayed
+                       + " pending=" + akM.HasPendingHandPick + " left=" + akM.HandPickLeft);
+
+                Assert(ak.Hand.Count == akHandBefore - 1 + 2,
+                       "AK2 抽牌在选牌之前执行（手牌 = 原 " + akHandBefore + " - 1 + 2）—— 实测 "
+                       + ak.Hand.Count + "（这样玩家能选到刚抽的牌）");
+
+                // AK3 待办没完成时**不许出牌**
+                string akBlockReason;
+                bool akBlocked = !akM.TryPlayCard(ak.Hand[0].Uid, null, out akBlockReason);
+
+                Assert(akBlocked,
+                       "AK3 ★选牌期间不许出别的牌 —— 否则「还欠几张」会和手牌内容交错");
+
+                // AK4 Exactly 规则：没选满时"提前结束"必须被拒
+                string akFinishReason;
+                bool akFinishOk = akM.TryFinishHandPick(out akFinishReason);
+
+                Assert(!akFinishOk && akM.HasPendingHandPick,
+                       "AK4 ★Exactly 规则没选满时不能结束（否则「消耗一张」这个代价可以直接跳过）—— 提示「"
+                       + (akFinishReason ?? "") + "」");
+
+                // AK5 选一张：消耗堆 +1（弃械自己已在里面，所以是 +2 累计），待办清空
+                int akPickUid = ak.Hand[0].Uid;
+                string akPickReason;
+                bool akPicked = akM.TryPickHandCard(akPickUid, out akPickReason);
+
+                Assert(akPicked && !akM.HasPendingHandPick
+                       && ak.ExhaustPile.Count == akExhaustBefore + 2,
+                       "AK5 ★选中的牌真的进了消耗堆（弃械自己 + 选中的 1 张）—— 实测 消耗堆 "
+                       + ak.ExhaustPile.Count + "（期望 " + (akExhaustBefore + 2) + "）");
+
+                // AK6 AtMost 规则：选不满也能提前结束
+                CardInstance akRefine = new CardInstance(9102, CardIds.Refine);
+                ak.AddToHand(akRefine);
+                akM.TryPlayCard(akRefine.Uid, null, out akWhy);
+
+                bool akAtMostPending = akM.HasPendingHandPick && akM.HandPickLeft == 2;
+
+                // 只选 1 张，然后主动结束 —— AtMost 必须允许
+                if (akAtMostPending && ak.Hand.Count > 0)
+                    akM.TryPickHandCard(ak.Hand[0].Uid, out akPickReason);
+
+                string akAtMostReason;
+                bool akAtMostDone = akM.TryFinishHandPick(out akAtMostReason);
+
+                Assert(akAtMostPending && akAtMostDone && !akM.HasPendingHandPick,
+                       "AK6 ★AtMost 规则可以少选（甚至不选）就结束 —— 实测 挂待办=" + akAtMostPending
+                       + " 结束成功=" + akAtMostDone);
+            }
+
+            // AK7 卡面必须写清「必须」还是「至多」—— 少了这个词，两条规则在玩家眼里是一样的
+            CardSpec akForfeitSpec;
+            CardSpec akRefineSpec;
+            if (lib.TryGet(CardIds.Forfeit, out akForfeitSpec) && lib.TryGet(CardIds.Refine, out akRefineSpec))
+            {
+                string akForfeitText = CardText.Detailed(akForfeitSpec);
+                string akRefineText = CardText.Detailed(akRefineSpec);
+
+                // 【S64 改口径】卡面不再写"必须"（用户：一个"至多 n 张"、一个"n 张"就够了）。
+                // 于是判据变成：**Exactly 卡不许出现"至多"，AtMost 卡必须出现"至多"**，
+                // 两者都必须写出张数。这条比原来看"有没有必须"更贴近玩家实际读到的东西。
+                Assert(!akForfeitText.Contains("至多") && akForfeitText.Contains("消耗 1 张手牌")
+                       && akRefineText.Contains("至多消耗 2 张手牌"),
+                       "AK7 ★卡面只用「N 张 / 至多 N 张」区分两条规则 —— 弃械「"
+                       + akForfeitText.Replace("\n", " ⏎ ") + "」精炼「"
+                       + akRefineText.Replace("\n", " ⏎ ") + "」");
+            }
+
+            // ——— AN1：超出张数的选择必须被挡住（AtMost 也不例外）———
+            //
+            // 【用户的问题】"它能点击选择超出要求数量的卡牌吗？"
+            // 答案必须是不能 —— 表现层在标记阶段会拦（CardBoardView 比对 HandPickLeft），
+            // 逻辑层也要拦：选满之后待办立刻清空，第 3 次选牌必须失败、消耗堆不能多。
+            // 只靠表现层拦等于把不变量交给 UI —— 换套 UI 或者从意图通道连点就破了。
+            GameFlow anFlow = BuildFlow(seed: 71);
+            CombatManager anM = EnterCombat(anFlow);
+            CombatState an = anM != null ? anM.State : null;
+
+            if (an != null)
+            {
+                CardInstance anRefine = new CardInstance(9201, CardIds.Refine);
+                an.AddToHand(anRefine);
+
+                // 保证选完 2 张后手里还有牌可以试第 3 次（否则失败原因会是"手牌里没有"，
+                // 就测不到"超出张数"这条路径 —— 断言会因为错误的原因变绿）
+                for (int i = 0; an.Hand.Count < 4 && i < 6; i++)
+                    an.AddToHand(new CardInstance(9300 + i, CardIds.Press));
+
+                string anWhy;
+                bool anPlayed = anM.TryPlayCard(anRefine.Uid, null, out anWhy);
+                int anExhaustBefore = an.ExhaustPile.Count;
+
+                bool anTwoOk = true;
+                for (int i = 0; i < 2; i++)
+                {
+                    if (!anM.TryPickHandCard(an.Hand[0].Uid, out anWhy)) anTwoOk = false;
+                }
+
+                string anOverReason;
+                bool anOverPick = anM.TryPickHandCard(an.Hand[0].Uid, out anOverReason);
+
+                Assert(anPlayed && anTwoOk && !anOverPick && !anM.HasPendingHandPick
+                       && an.ExhaustPile.Count == anExhaustBefore + 2,
+                       "AN1 ★选满 2 张后第 3 张无效（不许多选）—— 打出=" + anPlayed
+                       + " 前两张成功=" + anTwoOk + " 第 3 张成功=" + anOverPick
+                       + "（" + (anOverReason ?? "-") + "）消耗堆 +"
+                       + (an.ExhaustPile.Count - anExhaustBefore) + "（期望 +2）");
+            }
+
+            // ——— AS1~AS4：弃牌流（S63）———
+            //
+            // 【钉的是什么】这一套牌引入了两个从没被走过的东西：
+            //   ① HandPickOutcome.Discard —— S56 写下这条分支后，**没有任何一张牌用过它**
+            //      （所有卡都是 Exhaust）。一条没人走的分支，等于没被测过。
+            //   ② EffectKind.DamageFromMissingHand —— 新效果，卡面文案与执行器必须对得上。
+            //
+            // 【★ 用户当场指出的平衡漏洞】「拆解」最初写成 AtMost 2：一张 1 费牌换 2 能量，
+            // 且可以一张都不弃 —— 净赚 1 能量、无代价、还能反复抽出。现在必须是 Exactly 2，
+            // AS1 就是那条规则的钉子：只弃 1 张时**不许结束**。
+            GameFlow asFlow = BuildFlow(seed: 73);
+            CombatManager asM = EnterCombat(asFlow);
+            CombatState asState = asM != null ? asM.State : null;
+
+            if (asState != null)
+            {
+                while (asState.Hand.Count < 5)
+                    asState.AddToHand(new CardInstance(9400 + asState.Hand.Count, CardIds.Press));
+                asState.Energy = 3;
+
+                CardInstance asSalvage = new CardInstance(9401, CardIds.Salvage);
+                asState.AddToHand(asSalvage);
+
+                int asDiscardBefore = asState.DiscardPile.Count;
+                int asExhaustBefore = asState.ExhaustPile.Count;
+
+                string asWhy;
+                bool asPlayed = asM.TryPlayCard(asSalvage.Uid, null, out asWhy);
+                bool asPendingTwo = asM.HasPendingHandPick && asM.HandPickLeft == 2;
+
+                asM.TryPickHandCard(asState.Hand[0].Uid, out asWhy);   // 只弃 1 张
+
+                string asFinishReason;
+                bool asEarlyFinish = asM.TryFinishHandPick(out asFinishReason);
+
+                asM.TryPickHandCard(asState.Hand[0].Uid, out asWhy);   // 再弃 1 张
+
+                Assert(asPlayed && asPendingTwo && !asEarlyFinish && !asM.HasPendingHandPick,
+                       "AS1 ★「拆解」必须弃满 2 张（Exactly）：弃 1 张时不能结束 —— 打出=" + asPlayed
+                       + " 待办 2 张=" + asPendingTwo + " 弃 1 张就能结束=" + asEarlyFinish
+                       + "（" + (asFinishReason ?? "-") + "）");
+
+                int asDiscardGain = asState.DiscardPile.Count - asDiscardBefore;
+                int asExhaustGain = asState.ExhaustPile.Count - asExhaustBefore;
+
+                Assert(asDiscardGain == 3 && asExhaustGain == 0,
+                       "AS2 ★弃置进的是**弃牌堆**、不是消耗堆（拆解自己 + 弃的 2 张 = +3）—— 实测 弃牌堆 +"
+                       + asDiscardGain + " / 消耗堆 +" + asExhaustGain);
+
+                // AS5：手牌不够时**直接打不出来**，而不是把"必须 2 张"夹成"必须 1 张"
+                GameFlow as5Flow = BuildFlow(seed: 76);
+                CombatManager as5m = EnterCombat(as5Flow);
+                CombatState as5 = as5m != null ? as5m.State : null;
+
+                if (as5 != null)
+                {
+                    as5.Hand.Clear();
+                    as5.Energy = 3;
+                    CardInstance as5Only = new CardInstance(9402, CardIds.Salvage);
+                    as5.AddToHand(as5Only);      // 手里只有它自己 ⇒ 去掉之后 0 张，付不起"必须弃 2"
+
+                    string as5Why;
+                    bool as5Can = as5m.CanPlay(as5Only, out as5Why);
+
+                    Assert(!as5Can,
+                           "AS5 ★手牌不够时「拆解」打不出来（否则 Exactly 会被夹成 0 张 = 免费）—— 实测 CanPlay="
+                           + as5Can + "（" + (as5Why ?? "-") + "）");
+                }
+
+                // AS3：空鸣的伤害随手牌数变化
+                int asLowHandDmg = DamageOfHollowRing(seed: 74, extraHandCards: 4);   // 缺 1 张
+                int asEmptyHandDmg = DamageOfHollowRing(seed: 75, extraHandCards: 0); // 缺 5 张
+
+                Assert(asLowHandDmg == 9 && asEmptyHandDmg == 21 && asEmptyHandDmg > asLowHandDmg,
+                       "AS3 ★「空鸣」手牌越少越疼（缺 1 张 = 9，空手 = 21）—— 实测 "
+                       + asLowHandDmg + " / " + asEmptyHandDmg);
+
+                // AS4：六张新牌必须进战利品池，否则做了也抽不到
+                ICardPoolCatalog asPools = PrototypeContent.BuildPools();
+                CardPool asReward;
+                // 【S102：判据从"在那一份池里"改成"在**任一角色**的战利品池里"】
+                // 卡池按角色分了，弃牌流整批归拾荒者。断言真正想钉的是
+                // "做了但永远抽不到" —— 那是一个**并集**判断，不是某一份池的判断。
+                // 写成"某一份池"，等于把"哪张牌给哪个角色"这条设计也顺手钉死了，
+                // 以后调分组就会误报。
+                string[] asNew = new string[]
+                {
+                    CardIds.QuickTurn, CardIds.Salvage, CardIds.Echo,
+                    CardIds.HollowRing, CardIds.Ember, CardIds.Nightwalk,
+                };
+
+                int asMissing = 0;
+                int asRewardPools = 0;
+                for (int i = 0; i < asNew.Length; i++)
+                {
+                    bool asFound = false;
+                    foreach (CardPool asCandidate in asPools.All)
+                    {
+                        if (asCandidate == null) continue;
+                        if (asCandidate.Destination != CardOptionDestination.AddToDeck) continue;
+
+                        // 池的份数只统计一次（第一张牌那一轮扫到的份数）
+                        if (i == 0) asRewardPools++;
+                        if (asCandidate.Pool.Contains(asNew[i])) { asFound = true; break; }
+                    }
+                    if (!asFound) asMissing++;
+                }
+
+                Assert(asMissing == 0 && asRewardPools > 0,
+                       "AS4 ★六张弃牌流新卡都在某个角色的战利品池里（否则「做了但永远抽不到」）—— 缺 "
+                       + asMissing + " 张，战利品池 " + asRewardPools + " 份");
+
+                // ——— AT1~AT3：被弃置时触发（S64）———
+                GameFlow atFlow = BuildFlow(seed: 77);
+                CombatManager atM = EnterCombat(atFlow);
+                CombatState at = atM != null ? atM.State : null;
+
+                if (at != null)
+                {
+                    at.Hand.Clear();
+                    at.Energy = 3;
+                    at.Player.Block = 0;
+
+                    CardInstance atQuick = new CardInstance(9600, CardIds.QuickTurn);  // 0 费：抽 1，必弃 1
+                    CardInstance atShell = new CardInstance(9601, CardIds.BarbShell);  // 被弃置时 +8 甲
+                    at.AddToHand(atQuick);
+                    at.AddToHand(atShell);
+
+                    string atWhy;
+                    bool atPlayed = atM.TryPlayCard(atQuick.Uid, null, out atWhy);
+                    bool atPicked = atM.TryPickHandCard(atShell.Uid, out atWhy);
+
+                    Assert(atPlayed && atPicked && at.Player.Block == 8 && at.DiscardPile.Contains(atShell),
+                           "AT1 ★「被弃置时」真的触发（刺壳：打出 5 甲 / 被弃置 8 甲）—— 实测 护甲 "
+                           + at.Player.Block + "，刺壳在弃牌堆=" + at.DiscardPile.Contains(atShell));
+
+                    // AT2：被**消耗**不触发 —— "本场不再出现"和"还会被抽回来"是两件事
+                    GameFlow at2Flow = BuildFlow(seed: 78);
+                    CombatManager at2M = EnterCombat(at2Flow);
+                    CombatState at2 = at2M != null ? at2M.State : null;
+
+                    if (at2 != null)
+                    {
+                        at2.Hand.Clear();
+                        at2.Energy = 3;
+                        at2.Player.Block = 0;
+
+                        CardInstance at2Forfeit = new CardInstance(9602, CardIds.Forfeit);  // 0 费：抽 2，必消耗 1
+                        CardInstance at2Shell = new CardInstance(9603, CardIds.BarbShell);
+                        at2.AddToHand(at2Forfeit);
+                        at2.AddToHand(at2Shell);
+
+                        bool at2Played = at2M.TryPlayCard(at2Forfeit.Uid, null, out atWhy);
+                        bool at2Picked = at2M.TryPickHandCard(at2Shell.Uid, out atWhy);
+
+                        Assert(at2Played && at2Picked && at2.Player.Block == 0 && at2.ExhaustPile.Contains(at2Shell),
+                               "AT2 ★被**消耗**不触发「被弃置时」（刺壳进了消耗堆、护甲仍为 0）—— 实测 护甲 "
+                               + at2.Player.Block + "，刺壳在消耗堆=" + at2.ExhaustPile.Contains(at2Shell));
+                    }
+                }
+
+                // AT3：卡面文案 —— 空鸣必须写出基准（手牌上限），残页必须写出触发条件
+                ICardLibrary atLib = PrototypeContent.BuildLibrary();
+                CardSpec atHollow, atSalvage, atEcho, atPage;
+                if (atLib.TryGet(CardIds.HollowRing, out atHollow)
+                    && atLib.TryGet(CardIds.Salvage, out atSalvage)
+                    && atLib.TryGet(CardIds.Echo, out atEcho)
+                    && atLib.TryGet(CardIds.EchoPage, out atPage))
+                {
+                    string atHollowText = CardText.Detailed(atHollow);
+                    string atSalvageText = CardText.Detailed(atSalvage);
+                    string atEchoText = CardText.Detailed(atEcho);
+                    string atPageText = CardText.Detailed(atPage);
+
+                    Assert(atHollowText.Contains("上限") && atSalvageText.Contains("弃掉 2 张手牌")
+                           && atEchoText.Contains("弃掉 2 张手牌") && !atEchoText.Contains("至多")
+                           && atPageText.Contains("被弃置时"),
+                           "AT3 ★卡面写清基准与被弃置触发 —— 空鸣「" + atHollowText.Replace("\n", " ⏎ ")
+                           + "」残页「" + atPageText.Replace("\n", " ⏎ ") + "」");
+                }
+
+                // AT4：手牌检查要把"这张牌自己会抽多少"算进去（S64b）
+                //
+                // 「回响」抽 3、必弃 2：手牌只有它自己时也必须能打（打完就有 3 张了）。
+                // 「拆解+」抽 1、必弃 2：抽完也只有 1 张，必须拒绝 —— 两条规则成对，
+                // 只写一条的话，很容易做出"要么回响卡手、要么拆解+ 又能白嫖"的两种坏结果之一。
+                GameFlow at4Flow = BuildFlow(seed: 79);
+                CombatManager at4M = EnterCombat(at4Flow);
+                CombatState at4 = at4M != null ? at4M.State : null;
+
+                if (at4 != null)
+                {
+                    at4.Hand.Clear();
+                    at4.Energy = 5;
+                    CardInstance at4Echo = new CardInstance(9604, CardIds.Echo);
+                    at4.AddToHand(at4Echo);
+
+                    string at4Why;
+                    bool at4EchoCan = at4M.CanPlay(at4Echo, out at4Why);
+
+                    at4.Hand.Clear();
+                    CardInstance at4SalvagePlus = new CardInstance(9605, CardIds.SalvagePlus);
+                    at4.AddToHand(at4SalvagePlus);   // 只有它自己：0 + 自抽 1 = 1 < 2 ⇒ 必须拒绝
+
+                    bool at4SalvageCan = at4M.CanPlay(at4SalvagePlus, out at4Why);
+
+                    Assert(at4EchoCan && !at4SalvageCan,
+                           "AT4 ★手牌门槛把「自己会抽多少」算进去：回响（抽 3 必弃 2）手牌只有它也能打，"
+                           + "拆解+（抽 1 必弃 2）不能 —— 实测 回响=" + at4EchoCan + " 拆解+=" + at4SalvageCan);
+                }
+
+                // ——— AU1~AU2：从弃牌堆打捞（S65）———
+                //
+                // 【钉的是什么】"把牌放到抽牌堆顶"看起来只是两次列表操作，但它有两个
+                // 只有跑起来才看得见的前提：
+                //   ① "顶"必须是 Draw() 取的那一端（列表末尾）。插到 0 位不会报错，
+                //      只会变成"我明明放上去了，下一张却不是它"。
+                //   ② 待办必须真的拦住出牌 / 结束回合，否则玩家可以放着不管。
+                GameFlow auFlow = BuildFlow(seed: 81);
+                CombatManager auM = EnterCombat(auFlow);
+                CombatState au = auM != null ? auM.State : null;
+
+                if (au != null)
+                {
+                    au.Hand.Clear();
+                    au.Energy = 3;
+
+                    CardInstance auDredge = new CardInstance(9700, CardIds.Dredge);
+                    au.AddToHand(auDredge);
+
+                    // 弃牌堆里放一张标记牌，等会儿要把它捞回来
+                    CardInstance auMark = new CardInstance(9701, CardIds.Ember);
+                    au.DiscardPile.Add(auMark);
+
+                    string auWhy;
+                    bool auPlayed = auM.TryPlayCard(auDredge.Uid, null, out auWhy);
+                    bool auPending = auM.HasPendingDiscardPick;
+
+                    bool auPicked = auM.TryPickDiscardCard(auMark.Uid, out auWhy);
+
+                    // 打捞自己此时也在弃牌堆里（结算后才入堆），所以用"顶是不是标记牌"判断
+                    bool onTop = au.DrawPile.Count > 0
+                                 && au.DrawPile[au.DrawPile.Count - 1].Uid == auMark.Uid;
+
+                    Assert(auPlayed && auPending && auPicked && onTop
+                           && !au.DiscardPile.Contains(auMark) && !auM.HasPendingDiscardPick,
+                           "AU1 ★打捞把选中的牌放到**抽牌堆顶**（下一次抽牌就抽到它）—— 实测 打出="
+                           + auPlayed + " 待办=" + auPending + " 选中=" + auPicked
+                           + " 在顶部=" + onTop);
+
+                    // 抽一张验证它真的先被抽到（Draw 会往 sink 发事件，所以不能传 null）
+                    au.Draw(new EventSink(), 1);
+                    bool drewMark = au.Hand.Contains(auMark);
+
+                    Assert(drewMark,
+                           "AU2 ★下一张抽牌确实抽到刚放上去的那张（否则「顶」放反了）—— 实测 "
+                           + drewMark);
+
+                    // AU3：刚打出的这张牌**不在候选里**（S65 修）
+                    //
+                    // 【为什么这是 bug 而不是设计】牌打出的顺序是"离手 → 结算 → 归位（进弃牌堆）"，
+                    // 待办是归位之后才挂的 —— 于是它会出现在自己的候选里，还能被选回去形成
+                    // "1 费过一张牌"的自循环。那是时序副产物，不是任何一条规则想要的结果。
+                    GameFlow au3Flow = BuildFlow(seed: 82);
+                    CombatManager au3M = EnterCombat(au3Flow);
+                    CombatState au3 = au3M != null ? au3M.State : null;
+
+                    if (au3 != null)
+                    {
+                        au3.Hand.Clear();
+                        au3.Energy = 3;
+
+                        CardInstance au3Dredge = new CardInstance(9702, CardIds.Dredge);
+                        au3.AddToHand(au3Dredge);
+                        CardInstance au3Other = new CardInstance(9703, CardIds.Ember);
+                        au3.DiscardPile.Add(au3Other);
+
+                        string au3Why;
+                        bool au3Played = au3M.TryPlayCard(au3Dredge.Uid, null, out au3Why);
+
+                        string au3SelfWhy;
+                        bool au3Self = au3M.TryPickDiscardCard(au3Dredge.Uid, out au3SelfWhy);
+                        bool au3OtherOk = au3M.TryPickDiscardCard(au3Other.Uid, out au3Why);
+
+                        Assert(au3Played && !au3Self && au3OtherOk,
+                               "AU3 ★打捞不能选自己（刚打出的那张不在候选里）—— 实测 打出=" + au3Played
+                               + " 选自己成功=" + au3Self + "（" + (au3SelfWhy ?? "-") + "）"
+                               + " 选别的=" + au3OtherOk);
+
+                        // AU4：弃牌堆里只有它自己时**不挂待办** ——
+                        // 否则会挂一个永远选不满的待办，出牌和结束回合都被它挡着（玩家卡死）。
+                        GameFlow au4Flow = BuildFlow(seed: 83);
+                        CombatManager au4M = EnterCombat(au4Flow);
+                        CombatState au4 = au4M != null ? au4M.State : null;
+
+                        if (au4 != null)
+                        {
+                            au4.Hand.Clear();
+                            au4.Energy = 3;
+                            au4.DiscardPile.Clear();
+
+                            CardInstance au4Dredge = new CardInstance(9704, CardIds.Dredge);
+                            au4.AddToHand(au4Dredge);
+                            au4M.TryPlayCard(au4Dredge.Uid, null, out au3Why);
+
+                            Assert(!au4M.HasPendingDiscardPick,
+                                   "AU4 ★弃牌堆里只剩它自己时不挂待办（否则玩家既不能出牌也不能结束回合）");
+                        }
+                    }
+                }
+            }
+
+            // ——— AV1~AV5：存档快照（S66）———
+            //
+            // 【钉的是什么】存档最容易出的不是"存不下来"，而是"读回来差一点"：
+            // 血量差 1、遗物少一件、已消耗节点丢了两个。这些都不会抛异常，
+            // 只会让玩家在半小时后发现"我怎么回不去了"。
+            {
+                IRelicCatalog avCatalog = PrototypeContent.BuildRelics();
+
+                RunContext avSrc = new RunContext();
+                avSrc.RelicCatalog = avCatalog;
+                avSrc.SetBaseStats(60, 3, 5);
+                avSrc.Seed = 4242;
+                avSrc.Act = 1;
+                avSrc.Gold = 88;
+                avSrc.CombatCount = 3;
+
+                avSrc.Deck.Add(CardIds.Strike);
+                avSrc.Deck.Add(CardIds.Defend);
+                avSrc.Deck.Add(CardIds.Salvage);
+                avSrc.Deck.Add(CardIds.StrikePlus);
+
+                avSrc.GrantRelic(RelicIds.WornAmulet);     // 最大生命 +12
+                avSrc.GrantRelic(RelicIds.BrassLantern);   // 每回合能量 +1
+                avSrc.PlayerHp = 55;
+
+                avSrc.ResolvedNodes.Add("node_r3l");
+                avSrc.ResolvedNodes.Add("node_r2c");
+
+                RunSnapshot avSnap = RunSnapshot.Capture(avSrc, 1.25f, 7.5f, 90f, -12.5f,
+                                                         "node_r4c", EncounterIds.EliteBonebreaker);
+                string avText = SaveCodec.Encode(avSnap);
+
+                string avErr;
+                RunSnapshot avBack = SaveCodec.Decode(avText, out avErr);
+
+                bool avFields = avBack != null
+                    && avBack.Seed == 4242 && avBack.Gold == 88 && avBack.CombatCount == 3
+                    && avBack.PlayerHp == 55 && avBack.PlayerMaxHp == 72
+                    && avBack.Deck.Count == 4 && avBack.Deck[3] == CardIds.StrikePlus
+                    && avBack.Relics.Count == 2 && avBack.ResolvedNodes.Count == 2
+                    && avBack.PendingNodeId == "node_r4c"
+                    && Math.Abs(avBack.PosX - 1.25f) < 1e-6f
+                    && Math.Abs(avBack.PosZ - 7.5f) < 1e-6f
+                    && Math.Abs(avBack.Yaw - 90f) < 1e-6f
+                    && Math.Abs(avBack.Pitch + 12.5f) < 1e-6f;   // 俯仰角也要往返（S68）
+
+                Assert(avBack != null && avErr == null && avFields,
+                       "AV1 ★快照 → 文本 → 快照 逐字段相等（含坐标与待打节点）—— "
+                       + (avErr ?? "") + " seed=" + (avBack != null ? avBack.Seed : -1)
+                       + " 牌组=" + (avBack != null ? avBack.Deck.Count : -1)
+                       + " 遗物=" + (avBack != null ? avBack.Relics.Count : -1));
+
+                RunContext avDst = new RunContext();
+                avDst.RelicCatalog = avCatalog;
+                avDst.SetBaseStats(60, 3, 5);
+
+                string avApplyErr = avBack != null ? avBack.ApplyTo(avDst, avCatalog) : "快照为空";
+
+                bool avRestored = avApplyErr == null
+                    && avDst.PlayerHp == 55
+                    && avDst.PlayerMaxHp == 72        // 遗物重算过（不是 60）
+                    && avDst.EnergyPerTurn == 4       // 铜灯笼
+                    && avDst.Gold == 88
+                    && avDst.Deck.Count == 4
+                    && avDst.Relics.Count == 2
+                    && avDst.IsNodeResolved("node_r3l")
+                    && avDst.IsNodeResolved("node_r2c");
+
+                Assert(avRestored,
+                       "AV2 ★读档写回后属性是**重算**出来的（血上限 72 / 能量 4，不是 60 / 3）—— "
+                       + (avApplyErr ?? "") + " 血=" + avDst.PlayerHp + "/" + avDst.PlayerMaxHp
+                       + " 能量=" + avDst.EnergyPerTurn);
+
+                // AV3：版本不符必须**拒绝**，而不是读出半份数据
+                string avFuture = avText.Replace("yx3d-save v1", "yx3d-save v2");
+                string avVerErr;
+                RunSnapshot avFutureSnap = SaveCodec.Decode(avFuture, out avVerErr);
+
+                Assert(avFutureSnap == null && !string.IsNullOrEmpty(avVerErr),
+                       "AV3 ★版本不符的存档被拒绝（" + (avVerErr ?? "-") + "）—— 半份数据比没有更危险");
+
+                // AV4：写回一个**非空**的局必须被拒绝（否则牌组会叠成两倍）
+                RunContext avDirty = new RunContext();
+                avDirty.RelicCatalog = avCatalog;
+                avDirty.SetBaseStats(60, 3, 5);
+                avDirty.Deck.Add(CardIds.Strike);
+
+                string avDirtyErr = avBack != null ? avBack.ApplyTo(avDirty, avCatalog) : "快照为空";
+
+                Assert(!string.IsNullOrEmpty(avDirtyErr) && avDirty.Deck.Count == 1,
+                       "AV4 ★写回非空的局被拒绝（否则读档后牌组会变成两倍）—— " + (avDirtyErr ?? "-"));
+
+                // AV5：战斗种子锚定节点 —— 同一节点重进不重摇，不同节点必须不同
+                int avHashA1 = StableHash.Of("node_r4c");
+                int avHashA2 = StableHash.Of("node_r4c");
+                int avHashB = StableHash.Of("node_r5l");
+
+                Assert(avHashA1 == avHashA2 && avHashA1 != avHashB,
+                       "AV5 ★战斗种子锚定节点 id（同一节点恒定 / 不同节点不同）—— "
+                       + avHashA1 + " vs " + avHashA2 + " / " + avHashB);
+
+                // AV6：把"起手牌能不能一致"实测出来
+                //
+                // 种子只决定洗牌；洗牌决定起手。所以同一节点 + 同一牌组 ⇒ 起手**逐张相同**
+                // （这正是"退出重进没有收益"的证据）。对照组用旧公式的 +101：
+                // 那正是"按第几场派生"在重进时的效果 —— 起手会变，也就是可以刷。
+                GameFlow av6 = BuildFlow(seed: 4242);
+                EncounterSpec av6Enc;
+                av6.Encounters.TryGet(EncounterIds.Slime, out av6Enc);
+
+                List<string> av6Deck = new List<string>();
+                for (int i = 0; i < 5; i++)
+                {
+                    av6Deck.Add(CardIds.Strike);
+                    av6Deck.Add(CardIds.Defend);
+                }
+                av6Deck.Add(CardIds.Bash);
+                av6Deck.Add(CardIds.Salvage);
+                av6Deck.Add(CardIds.Ember);
+
+                int av6Seed = av6.Run.Seed + StableHash.Of("node_r4c") * 101;
+
+                string av6HandA = OpeningHand(av6, av6Enc, av6Seed, av6Deck);
+                string av6HandB = OpeningHand(av6, av6Enc, av6Seed, av6Deck);          // 同一节点重进
+                string av6HandC = OpeningHand(av6, av6Enc, av6Seed + 101, av6Deck);    // 旧公式（按场次）
+
+                Assert(av6HandA == av6HandB && av6HandA != av6HandC,
+                       "AV6 ★同一节点重进 ⇒ 起手逐张相同（" + av6HandA + "）；"
+                       + "按场次派生则会变（" + av6HandC + "）—— 那正是「退出重进刷起手」的口子");
+            }
+
+            // ——— AW1~AW3：一局的结尾（S69）———
+            //
+            // 【钉的是什么】结束界面上的数字全部来自 RunContext：
+            // 打了几场（CombatCount）、击败几个（EnemiesKilled）、打到第几排（由已消耗节点推）。
+            // 其中两个是这轮新增的，最典型的错法是"打输也算击败"——
+            // 那会让结束界面写出"你击败了 1 个敌人"而玩家死在第一场。
+            {
+                // AW1：打赢 → 击败数 +1，通知里带 Victory 与节点 id
+                GameFlow aw1 = BuildFlow(seed: 91);
+                CombatOutcome awSeen = CombatOutcome.Ongoing;
+                string awSeenNode = null;
+
+                aw1.CombatResolved = delegate (CombatOutcome o, string n)
+                {
+                    awSeen = o;
+                    awSeenNode = n;
+                };
+
+                bool awWon = WinCombat(aw1, NodeIds.EnemyNode, EncounterIds.Slime, 0);
+
+                Assert(awWon && awSeen == CombatOutcome.Victory && awSeenNode == NodeIds.EnemyNode
+                       && aw1.Run.EnemiesKilled == 1,
+                       "AW1 ★打赢一场：击败数 +1、通知带 Victory 与节点 id —— 实测 赢=" + awWon
+                       + " 结果=" + awSeen + " 节点=" + (awSeenNode ?? "-")
+                       + " 击败=" + aw1.Run.EnemiesKilled);
+
+                // AW2：打输 → 击败数不变，通知带 Defeat
+                GameFlow aw2 = BuildFlow(seed: 92);
+                CombatOutcome awSeen2 = CombatOutcome.Ongoing;
+                aw2.CombatResolved = delegate (CombatOutcome o, string n) { awSeen2 = o; };
+
+                aw2.Modes.Post(ModeRequest.EnterMode(
+                    GameModeId.Combat, "simX", ModePriority.MapNode,
+                    new CombatEntryPayload(NodeIds.EnemyNode, EncounterIds.Slime, 0)));
+
+                bool awKilledPlayer = false;
+                for (int frame = 0; frame < 3000; frame++)
+                {
+                    aw2.Modes.Step(1f / 60f);
+                    aw2.Modes.Commit();
+
+                    CombatManager m = aw2.Combat.Manager;
+                    if (m != null && m.PlayerTurnActive && !m.IsOver && !awKilledPlayer)
+                    {
+                        m.State.Player.Hp = 0;
+                        m.EvaluateOutcome();
+                        awKilledPlayer = true;
+                        continue;
+                    }
+
+                    if (awKilledPlayer && aw2.Modes.CurrentId == GameModeId.Exploration) break;
+                }
+
+                Assert(awKilledPlayer && awSeen2 == CombatOutcome.Defeat && aw2.Run.EnemiesKilled == 0,
+                       "AW2 ★打输**不算**击败（否则结束界面会写「你击败了 1 个」而玩家死在第一场）—— "
+                       + "结果=" + awSeen2 + " 击败=" + aw2.Run.EnemiesKilled);
+
+                // AW3：已消耗的节点 → "打到第几排"
+                List<MapNodeSpec> awMap = NodeMapGenerator.Build(4242);
+                List<NodeRow> awRows = NodeRowMath.Group(awMap);
+
+                if (awRows.Count >= 2)
+                {
+                    string awTarget = awMap[awRows[1].Indices[0]].Id;
+
+                    RunContext awRun = new RunContext();
+                    awRun.ResolvedNodes.Add(awTarget);
+
+                    int awReached = NodeRowMath.ResolvedRowCount(awMap, awRun.IsNodeResolved);
+
+                    Assert(awReached == 2,
+                           "AW3 ★第二排有节点被消耗 ⇒ 结束界面显示「第 2 排」（按几何排号，不是解析 id）—— 实测 "
+                           + awReached);
+                }
+            }
+
+            // ——— AZ：事件的价签（S72 → S92）———
+            //
+            // 【这一组钉的是什么】"付不起的选项不上面板"是一条**过滤**规则，而过滤掉的后果
+            // 很轻：玩家只会看到少一个选项，不会觉得哪里错了。所以必须单独钉。
+            //
+            // 【S92：火堆不再收费】休息 / 磨砺都是白给的 —— 依据是一条实测：事件节点摊在三列上，
+            // 玩家一局只走一列，一条路上能撞见的火堆平均只有 0.76 个（40% 的局一个都没有）。
+            // "全图唯一的回血点"本来就得靠运气，再挂价签只会让它更没用。
+            // 于是过滤规则的覆盖点搬到宝箱的「典当」（30 金）：规则没变，只是不再由火堆来证明。
+            {
+                // AZ1：火堆没有价签 —— 5 金也能休息，三个选项一个不少
+                GameFlow azPoor = BuildFlow(seed: 881);
+                azPoor.Run.Gold = 5;
+                azPoor.Run.PlayerHp = 40;
+                PushEventNode(azPoor, NodeIds.RestSiteNode, EventNodeIds.RestSite);
+
+                bool azHasRest = false;
+                for (int i = 0; i < azPoor.Choice.Options.Count; i++)
+                {
+                    if (azPoor.Choice.Options[i].Card.DefId == CardIds.Rest) azHasRest = true;
+                }
+
+                Assert(azHasRest,
+                       "AZ1 ★火堆不收费：只有 5 金，休息也必须出现在面板上（实测选项 "
+                       + azPoor.Choice.Options.Count + " 个）");
+
+                Assert(azPoor.Choice.Options.Count == 3,
+                       "AZ1b 火堆三个选项都在（休息 / 磨砺 / 离开）—— 实测 "
+                       + azPoor.Choice.Options.Count + " 个");
+
+                // AZ2：打出「休息」= 只回血，一分钱不动
+                int azRestUid = UidOf(azPoor.Choice, CardIds.Rest);
+                azPoor.Choices.Request(azRestUid, "simAZ2");
+                DrainModal(azPoor);
+
+                Assert(azPoor.Run.Gold == 5 && azPoor.Run.PlayerHp == 40 + PrototypeContent.RestHeal,
+                       "AZ2 ★休息是白给的回血：5 金仍是 " + azPoor.Run.Gold + " 金，40 血 → "
+                       + azPoor.Run.PlayerHp + " 血");
+
+                // AZ3：「磨砺」也不再用血付账，只欠一次升级选择
+                GameFlow azGrind = BuildFlow(seed: 883);
+                azGrind.Run.PlayerHp = 40;
+                PushEventNode(azGrind, NodeIds.RestSiteNode, EventNodeIds.RestSite);
+
+                int azUpUid = UidOf(azGrind.Choice, CardIds.Upgrade);
+                azGrind.Choices.Request(azUpUid, "simAZ3");
+                DrainModal(azGrind);
+
+                Assert(azGrind.Run.PlayerHp == 40 && azGrind.Run.PendingUpgrade,
+                       "AZ3 ★磨砺不再流血：40 → " + azGrind.Run.PlayerHp
+                       + " 血，且欠玩家一次升级选择（PendingUpgrade=" + azGrind.Run.PendingUpgrade + "）");
+
+                // AZ3b：过滤规则仍然生效 —— 钱不够时宝箱的「典当」不上面板
+                GameFlow azBroke = BuildFlow(seed: 885);
+                azBroke.Run.Gold = 5;
+                PushEventNode(azBroke, NodeIds.ChestNode, EventNodeIds.Chest);
+
+                bool azHasPawn = false;
+                for (int i = 0; i < azBroke.Choice.Options.Count; i++)
+                {
+                    if (azBroke.Choice.Options[i].Card.DefId == CardIds.BuyChest) azHasPawn = true;
+                }
+
+                Assert(!azHasPawn,
+                       "AZ3b ★付不起的选项不上面板：5 金时「典当」（"
+                       + PrototypeContent.ChestBuyCost + " 金）必须消失（实测选项 "
+                       + azBroke.Choice.Options.Count + " 个）");
+
+                Assert(azBroke.Choice.Options.Count >= 2,
+                       "AZ3c 没钱也走得掉（开启 / 离开 仍在）—— 实测只剩 "
+                       + azBroke.Choice.Options.Count + " 个选项");
+
+                // AZ4：尸堆 —— 唯一"给金币"的事件，代价是血
+                GameFlow azHeap = BuildFlow(seed: 884);
+                azHeap.Run.Gold = 10;
+                azHeap.Run.PlayerHp = 40;
+                PushEventNode(azHeap, "node_corpse_sim", EventNodeIds.CorpsePile);
+
+                int azScavUid = UidOf(azHeap.Choice, CardIds.Scavenge);
+                azHeap.Choices.Request(azScavUid, "simAZ4");
+                DrainModal(azHeap);
+
+                Assert(azHeap.Run.Gold == 10 + PrototypeContent.ScavengeGold
+                       && azHeap.Run.PlayerHp == 40 - PrototypeContent.ScavengeHurt,
+                       "AZ4 ★搜刮：血换钱（10 → " + azHeap.Run.Gold + " 金，40 → "
+                       + azHeap.Run.PlayerHp + " 血）");
+            }
+
+            // ——— AY：绕路的代价（S71）———
+            //
+            // 【为什么新增这一组】实测过：一局里"必须打的排数"**恒为 1**（只有 boss 排），
+            // 因为生成器保证每排至少一个非战斗出口（EnsureEventInRow）。
+            // 在此之前绕路是**纯赚**：宝箱白给一件遗物（和打完一场精英同收益，还不用掉血），
+            // 休息处白回 12 血。理性玩家当然全绕 —— 于是战斗、血量、防御牌一起失去意义。
+            //
+            // 这一组钉的是"白拿的东西现在要付钱"，以及两个容易做漏的边界。
+            {
+                // AY1：开箱要付 8 点生命
+                GameFlow ay = BuildFlow(seed: 771);
+                ay.Run.PlayerHp = 40;
+                PushEventNode(ay, NodeIds.ChestNode, EventNodeIds.Chest);
+
+                int ayUid = UidOf(ay.Choice, CardIds.OpenChest);
+                Assert(ayUid > 0, "AY0 宝箱应摊出「开启」选项");
+
+                int ayBefore = ay.Run.PlayerHp;
+                ay.Choices.Request(ayUid, "simAY");
+                DrainModal(ay);
+
+                Assert(ay.Run.PlayerHp == ayBefore - PrototypeContent.ChestHurt,
+                       "AY1 ★开箱要付代价：拿到遗物的同时失去 " + PrototypeContent.ChestHurt
+                       + " 点生命（" + ayBefore + " → " + ay.Run.PlayerHp + "）");
+
+                // AY2：扣血不致死 —— 否则"开箱"会变成一种玩家完全无法预判的死法
+                GameFlow ayLow = BuildFlow(seed: 772);
+                ayLow.Run.PlayerHp = 3;
+                PushEventNode(ayLow, NodeIds.ChestNode2, EventNodeIds.Chest);
+
+                int ayLowUid = UidOf(ayLow.Choice, CardIds.OpenChest);
+                ayLow.Choices.Request(ayLowUid, "simAY2");
+                DrainModal(ayLow);
+
+                Assert(ayLow.Run.PlayerHp == 1,
+                       "AY2 ★事件扣血不致死：3 血开箱后停在 1 点，而不是死在这一格（实际 "
+                       + ayLow.Run.PlayerHp + "）");
+
+                // AY3：文案 —— 代价不能写成"回复 -8 点生命"
+                string ayText = CardText.Describe(new EffectSpec(EffectKind.Rest, -PrototypeContent.ChestHurt));
+                Assert(ayText.Contains("失去") && !ayText.Contains("回复"),
+                       "AY3 ★代价写成「失去 N 点生命」，不是「回复 -N 点」 —— 「" + ayText + "」");
+            }
+
+            // ——— AX1：升级链完整（S70）———
+            //
+            // 升级面板的悬浮预览是**直接渲染 `UpgradedIntoId` 指向的那张牌**（两张真卡并排），
+            // 所以这条链断掉时不会有任何报错，只有两种"看起来像设计"的表现：
+            //   ① 指不到 → 悬停毫无反应（连"没有升级版"都不会说）；
+            //   ② 升级版自己还有升级版 → 玩家会以为能再升一级，而面板只显示一层。
+            {
+                ICardLibrary axLib = PrototypeContent.BuildLibrary();
+
+                int axLinks = 0;
+                int axBroken = 0;
+                int axChain = 0;
+                string axDetail = "";
+
+                foreach (CardSpec axSpec in axLib.All)
+                {
+                    if (string.IsNullOrEmpty(axSpec.UpgradedIntoId)) continue;
+                    axLinks++;
+
+                    CardSpec axNext;
+                    if (!axLib.TryGet(axSpec.UpgradedIntoId, out axNext) || axNext == null)
+                    {
+                        axBroken++;
+                        if (axDetail.Length == 0)
+                            axDetail = "（" + axSpec.Id + " → " + axSpec.UpgradedIntoId + " 查不到）";
+                        continue;
+                    }
+
+                    if (!string.IsNullOrEmpty(axNext.UpgradedIntoId)) axChain++;
+                }
+
+                Assert(axLinks > 0 && axBroken == 0 && axChain == 0,
+                       "AX1 ★升级链完整：每个 UpgradedIntoId 都指得到一张真牌，且升级版不再升级 —— "
+                       + axLinks + " 条链 / 断了 " + axBroken + " / 多级 " + axChain + axDetail);
+            }
+
+            // ——— 地图构成报告（S76）———
+            //
+            // 【为什么要有这一条】S72 把"可绕排"压成配额之后，事件节点从 ~10 个掉到个位数；
+            // 而商店（每层 2 个）是**借事件节点的位**实现的 —— 借完可能只剩两三个，
+            // 玩家就会觉得"这局没见到事件"。这行数字是判断"配额 + 商店"有没有把事件挤干的唯一依据。
+            {
+                const int maps = 20;
+                int mustSum = 0, evSum = 0, shopSum = 0, restSum = 0, noRest = 0;
+                int evMin = 99, evMax = 0;
+
+                for (int m = 0; m < maps; m++)
+                {
+                    NodeMapPlan mp = new NodeMapPlan();
+                    List<MapNodeSpec> nodes = NodeMapGenerator.Build(7000 + m, mp);
+                    PrototypeContent.PlaceShopNodes(nodes, PrototypeContent.MaxShopsPerAct);
+
+                    int ev = 0, shop = 0, rest = 0, must = 0;
+                    for (int row = 0; row < NodeMapGenerator.Rows; row++)
+                    {
+                        bool escape = false;
+                        for (int k = 0; k < NodeMapGenerator.Slots; k++)
+                        {
+                            MapNodeSpec n = nodes[row * NodeMapGenerator.Slots + k];
+                            if (n.Kind == MapNodeKind.Event)
+                            {
+                                ev++;
+                                escape = true;
+                                if (n.EventDefId == EventNodeIds.RestSite) rest++;
+                            }
+                            else if (n.Kind == MapNodeKind.Shop) { shop++; escape = true; }
+                        }
+                        if (!escape) must++;
+                    }
+
+                    mustSum += must; evSum += ev; shopSum += shop; restSum += rest;
+                    if (rest == 0) noRest++;
+                    if (ev < evMin) evMin = ev;
+                    if (ev > evMax) evMax = ev;
+                }
+
+                Console.WriteLine("[地图] 必须打的普通排 " + (mustSum / (double)maps).ToString("0.0")
+                                  + "（含 boss 排 ⇒ 一局战斗数）　事件 " + (evSum / (double)maps).ToString("0.0")
+                                  + "（范围 " + evMin + "~" + evMax + "）　商店 "
+                                  + (shopSum / (double)maps).ToString("0.0") + "　休息处 "
+                                  + (restSum / (double)maps).ToString("0.0") + "　没有休息处的图 "
+                                  + noRest + "/" + maps);
+            }
+
+            // ——— AZ：两层地图与守门人（S77）———
+            //
+            // 【钉什么】"第二层"最容易坏在两处，而且都不报错：
+            //   ① 两层用同一个种子 ⇒ 地图一模一样（玩家会以为"根本没换层"）；
+            //   ② 第 2 层的守门人遭遇写错 id ⇒ 走到 boss 触发进战斗时找不到遭遇。
+            {
+                NodeMapPlan p1 = new NodeMapPlan();
+                List<MapNodeSpec> m1 = NodeMapGenerator.Build(7000, p1);
+
+                NodeMapPlan p2 = new NodeMapPlan();
+                List<MapNodeSpec> m2 = NodeMapGenerator.Build(7000 + PrototypeContent.ActSeedStride, p2);
+
+                string s1 = "", s2 = "";
+                for (int i = 0; i < m1.Count; i++)
+                    s1 += m1[i].Kind + ":" + (m1[i].EventDefId ?? "-") + "|";
+                for (int i = 0; i < m2.Count; i++)
+                    s2 += m2[i].Kind + ":" + (m2[i].EventDefId ?? "-") + "|";
+
+                Assert(s1 != s2,
+                       "BC1 ★第 2 层的种子要生成不同的地图（同种子 = 两层长得一模一样）");
+
+                IEncounterCatalog acts = PrototypeContent.BuildEncounters(PrototypeContent.BuildEnemies());
+
+                string bossA1 = PrototypeContent.BossEncounterForAct(1);
+                string bossA2 = PrototypeContent.BossEncounterForAct(PrototypeContent.TotalActs);
+
+                EncounterSpec enc1, enc2;
+                bool ok1 = acts.TryGet(bossA1, out enc1);
+                bool ok2 = acts.TryGet(bossA2, out enc2);
+
+                Assert(ok1 && ok2,
+                       "BC2 ★两层的守门人遭遇都要在目录里（" + bossA1 + " / " + bossA2 + "）");
+                Assert(bossA1 != bossA2,
+                       "BC3 ★两层用不同的守门人（第 2 层是 " + bossA2 + "）");
+
+                // ——— BC4/BC5：第 2 层的入口与战场地（S80）———
+                //
+                // 【钉什么】这两条都是"改了看不出来、但会让战斗跑错地方"的错：
+                //   ① 入口被改回原点 ⇒ 第 2 层又和第一层长在同一条走廊上；
+                //   ② 第 2 层的 boss 仍接交叉口场地 ⇒ 守门战跑回第一层走廊尽头打
+                //      （场地表的排面是"出生点 + 偏移"，层起点一变它就指回上一层）。
+                // 【S83 口径】场景只有一条主走廊（天花板判据扫过：横向走廊 13.5 m、
+                // 左侧房间 13.5×4.5，都放不下 6 排），所以第 2 层**暂时共用第一层起点**。
+                // 这两条断言现在钉的是"没有入口坐标"这个事实 —— 将来把场景加长、补回入口时，
+                // 它们会立刻变红，逼人回来把 BC4b 那种"必须离开主走廊"的判据一起写回来。
+                float ax, az, ayaw;
+                bool act2HasEntry = PrototypeContent.TryActEntry(2, out ax, out az, out ayaw);
+                bool act1HasEntry = PrototypeContent.TryActEntry(1, out float bx, out float bz, out float byaw);
+
+                Assert(!act2HasEntry && !act1HasEntry,
+                       "BC4 ★两层都从场景出生点铺图（第 2 层还没有自己的入口）—— 实测 "
+                       + act2HasEntry + " / " + act1HasEntry);
+
+                // 6 排的纵深必须落在入口前方、且整条排面都在同一侧
+                float lastRowZ = NodeMapGenerator.RowZ(PrototypeContent.Act2Rows);
+                Assert(lastRowZ > 10f && lastRowZ < 20f,
+                       "BC4c 第 2 层 " + PrototypeContent.Act2Rows + " 排的纵深 " + lastRowZ.ToString("0.0")
+                       + " m（入口到守门排）");
+
+                Assert(PrototypeContent.ArenaForNode(NodeIds.Boss, 1) != null
+                       && PrototypeContent.ArenaForNode(NodeIds.Boss, 2) == null,
+                       "BC5 ★交叉口场地只给第 1 层；第 2 层的守门战用节点摆位（否则会跑回第一层走廊）");
+            }
+
+            // ——— BX：过层回血（S84）———
+            //
+            // 【钉什么】回血两个最容易错的地方：① 超过上限没夹住（血条变长）；
+            // ② 百分比按"当前血"算而不是"上限"（越残回得越多，方向刚好反了）。
+            {
+                GameFlow bxf = BuildFlow(seed: 991);
+                bxf.Run.PlayerHp = 20;
+
+                int pool = bxf.Run.PlayerMaxHp * PrototypeContent.ActClearHealPercent / 100;
+                int got = bxf.Run.Heal(pool);
+
+                Assert(pool > 0 && got == pool && bxf.Run.PlayerHp == 20 + pool,
+                       "BX1 ★过层回复 " + PrototypeContent.ActClearHealPercent + "% 上限 = " + pool
+                       + " 点（20 → " + bxf.Run.PlayerHp + "）");
+
+                int over = bxf.Run.Heal(9999);
+                Assert(bxf.Run.PlayerHp == bxf.Run.PlayerMaxHp
+                       && over == bxf.Run.PlayerMaxHp - (20 + pool),
+                       "BX2 ★回血夹在上限（多出的 " + (9999 - over) + " 点被丢掉，血条不变长）");
+
+                // 百分比必须相对**上限**：残血时回同样的量，不能"越残回越多"
+                GameFlow bxLow = BuildFlow(seed: 992);
+                bxLow.Run.PlayerHp = 5;
+                int lowPool = bxLow.Run.PlayerMaxHp * PrototypeContent.ActClearHealPercent / 100;
+                bxLow.Run.Heal(lowPool);
+                Assert(bxLow.Run.PlayerHp == 5 + lowPool,
+                       "BX3 回血量与当前血无关（5 → " + bxLow.Run.PlayerHp + "，仍然是 " + lowPool + " 点）");
+            }
+
+            // ——— BN：第 2 层专属小怪（S85）———
+            //
+            // 【钉三件事】这三件错了都不会报错，只会"第二层看起来和第一层一样"：
+            //   ① 新敌人不在敌人表里 → 遭遇解析成空，那一格直接不生成敌人；
+            //   ② 招式 id 写错 → EnemyActionPicker 取不到卡，那一回合敌人**什么都不做**；
+            //   ③ 池里写了不存在的遭遇 id → 静默退化成默认遭遇（第一场 slime）。
+            {
+                IEnemyCatalog bnEnemies = PrototypeContent.BuildEnemies();
+                IEncounterCatalog bnEncounters = PrototypeContent.BuildEncounters(bnEnemies);
+                ICardLibrary bnLib = PrototypeContent.BuildLibrary();
+
+                string[] bnNewEnemies =
+                {
+                    EnemyIds.EmberAcolyte, EnemyIds.SlagMaw,
+                    EnemyIds.MoltenCrawler, EnemyIds.AshStoker,
+                };
+                for (int i = 0; i < bnNewEnemies.Length; i++)
+                {
+                    EnemySpec bnSpec;
+                    bool ok = bnEnemies.TryGet(bnNewEnemies[i], out bnSpec) && bnSpec != null;
+
+                    int playable = 0;
+                    if (ok)
+                    {
+                        for (int k = 0; k < bnSpec.Deck.Count; k++)
+                        {
+                            CardSpec bc;
+                            if (bnLib.TryGet(bnSpec.Deck[k], out bc)) playable++;
+                        }
+                    }
+
+                    Assert(ok && playable == bnSpec.Deck.Count,
+                           "BN1 ★第 2 层小怪 " + bnNewEnemies[i] + " 在敌人表里，且 " + playable
+                           + "/" + (ok ? bnSpec.Deck.Count : 0) + " 张招式都解析得到"
+                           + "（取不到卡 = 那一回合敌人什么都不做）");
+                }
+
+                string[] bnNewEncounters =
+                {
+                    EncounterIds.AcolyteSolo, EncounterIds.AcolytePair, EncounterIds.MawPair,
+                    EncounterIds.CrawlerPack, EncounterIds.Stoker,
+                    EncounterIds.StokerPack, EncounterIds.EliteAshTrio,
+                    // S114：第二批小怪。同一个理由 —— 加了新遭遇就得进这张表，
+                    // 否则"能解析、有敌人"这条规则对它们完全不生效（错 id 只有玩家踩上去才发现）。
+                    EncounterIds.ChanterSolo, EncounterIds.ChanterMaw,
+                    EncounterIds.ShellSolo, EncounterIds.ShellChanter,
+                };
+                int bnFound = 0;
+                for (int i = 0; i < bnNewEncounters.Length; i++)
+                {
+                    EncounterSpec be;
+                    if (bnEncounters.TryGet(bnNewEncounters[i], out be) && be.Enemies.Count > 0) bnFound++;
+                }
+
+                Assert(bnFound == bnNewEncounters.Length,
+                       "BN2 ★三场第 2 层新遭遇都在目录里（实测 " + bnFound + "/" + bnNewEncounters.Length + "）");
+
+                // 池子里的每个 id 都必须能解析 —— 写错一个，那一格就静默变成默认遭遇
+                int bnBadPool = 0;
+                for (int i = 0; i < NodeMapGenerator.Act2Enemies.Length; i++)
+                {
+                    EncounterSpec be;
+                    if (!bnEncounters.TryGet(NodeMapGenerator.Act2Enemies[i], out be)) bnBadPool++;
+                }
+                Assert(bnBadPool == 0,
+                       "BN3 ★第 2 层池里的 " + NodeMapGenerator.Act2Enemies.Length + " 个遭遇 id 全部存在（坏 "
+                       + bnBadPool + " 个）");
+
+                // 生成出来的一局里，除 boss 外只能出现池里的 id
+                int bnOutside = 0;
+                for (int m = 0; m < 20; m++)
+                {
+                    List<MapNodeSpec> mn = NodeMapGenerator.Build(7000 + m, new NodeMapPlan(), 6, 2, 2);
+                    for (int i = 0; i < mn.Count; i++)
+                    {
+                        string eid = mn[i].EncounterId;
+                        // boss 与精英都不走普通池：boss 由 SpawnNodes 按层替换，精英由 PlaceElite 单独放
+                        if (string.IsNullOrEmpty(eid)
+                            || eid.StartsWith("boss", System.StringComparison.OrdinalIgnoreCase)
+                            || eid.StartsWith("elite", System.StringComparison.OrdinalIgnoreCase)) continue;
+                        if (Array.IndexOf(NodeMapGenerator.Act2Enemies, eid) < 0) bnOutside++;
+                    }
+                }
+                Assert(bnOutside == 0,
+                       "BN4 第 2 层生成时只用专属池（越界 " + bnOutside + " 次）");
+
+                // 【BN6 第二层的精英也必须是专属的】
+                // 原来的做法是"每局一个精英，从两个第一层精英里抽"——第二层会冒出断骨者 / 守夜骑士。
+                // 这里生成 20 张第二层的图，检查精英遭遇都以 elite_ 开头且不是第一层那两个。
+                int bnEliteBad = 0;
+                string bnEliteSeen = "";
+                for (int m = 0; m < 20; m++)
+                {
+                    List<MapNodeSpec> mn2 = NodeMapGenerator.Build(7000 + m, new NodeMapPlan(), 6, 2, 2);
+                    for (int i = 0; i < mn2.Count; i++)
+                    {
+                        if (mn2[i].Kind != MapNodeKind.Elite) continue;
+
+                        string eid = mn2[i].EncounterId;
+                        if (eid != EncounterIds.EliteAshTrio) bnEliteBad++;
+                        if (bnEliteSeen.IndexOf(eid + " ") < 0) bnEliteSeen += eid + " ";
+                    }
+                }
+                Assert(bnEliteBad == 0,
+                       "BN6 ★第 2 层的精英只能是精英专属遭遇（实测出现的：" + bnEliteSeen + "）");
+
+                // 【S87 用户要求：一层的敌人不许出现在二层】
+                // 用命名约定钉住 —— 第二层专属遭遇的 id 一律以 act2_ 开头。
+                // 这比"和第一层表做集合比较"更明确：以后谁往里塞一个 EncounterIds.Slime，
+                // 它立刻就红，而不是变成"偶尔在第二层遇到黏液怪"这种没人报的怪事。
+                int bnNotAct2 = 0;
+                string bnBadIds = "";
+                for (int i = 0; i < NodeMapGenerator.Act2Enemies.Length; i++)
+                {
+                    if (!NodeMapGenerator.Act2Enemies[i].StartsWith("act2_", System.StringComparison.Ordinal))
+                    {
+                        bnNotAct2++;
+                        bnBadIds += NodeMapGenerator.Act2Enemies[i] + " ";
+                    }
+                }
+                Assert(bnNotAct2 == 0,
+                       "BN5 ★第 2 层池里只能有 act2_ 开头的专属遭遇（违规：" + bnBadIds + "）");
+            }
+
+            // ——— 平衡报告（S71）———
+            //
+            // 每次验证都打印一遍：同一副牌在不同"变强程度"下能不能过同一场战斗。
+            //
+            // 【为什么不写成断言】这是**数值的观测**，不是规则的保证。数值一调它就红，
+            // 而这种红没有信息量（"你改了数值"这件事我自己知道）。它要回答的是三个问题：
+            //   ① 初始牌组该不该打过 boss —— 答案应该是"不该"；
+            //   ② 打了三四场的玩家够不够 —— 应该"刚好够"；
+            //   ③ 精英和 boss 的差距是否拉得开。
+            {
+                string[] diagEncounters =
+                {
+                    EncounterIds.Slime, EncounterIds.Crawler, EncounterIds.Pack,
+                    EncounterIds.EliteBonebreaker, EncounterIds.EliteVigil,
+                    EncounterIds.BossWarden, EncounterIds.BossWardenAct2,
+                    EncounterIds.AcolyteSolo, EncounterIds.AcolytePair, EncounterIds.MawPair,
+                    EncounterIds.CrawlerPack, EncounterIds.Stoker,
+                    EncounterIds.StokerPack, EncounterIds.EliteAshTrio,
+                    // S114：新怪也要有胜率。没有数字的"应该不难"就是没测过。
+                    EncounterIds.ChanterSolo, EncounterIds.ChanterMaw,
+                    EncounterIds.ShellSolo, EncounterIds.ShellChanter,
+                };
+
+                const int runs = 8;
+
+                for (int e = 0; e < diagEncounters.Length; e++)
+                {
+                    int wins = 0, turnsSum = 0, hpSum = 0;
+
+                    for (int t = 0; t < runs; t++)
+                    {
+                        GameFlow f = BuildFlow(9000 + t * 37 + e);
+                        f.Run.Deck.Clear();
+                        f.Run.Deck.AddRange(PrototypeContent.BuildPlayerDeck());
+                        f.Run.PlayerHp = f.Run.PlayerMaxHp;
+
+                        int turns, hpLeft;
+                        if (DiagFight(f, diagEncounters[e], out turns, out hpLeft)) wins++;
+                        turnsSum += turns;
+                        hpSum += hpLeft;
+                    }
+
+                    Console.WriteLine("[平衡] 初始牌组 · " + diagEncounters[e] + "：胜 " + wins + "/" + runs
+                                      + "　平均 " + (turnsSum / (double)runs).ToString("0.0") + " 回合"
+                                      + "　平均剩血 " + (hpSum / (double)runs).ToString("0.0"));
+                }
+
+                // ——— boss：三档"变强程度" ———
+                string[][] extraCards =
+                {
+                    new string[0],
+                    new[] { CardIds.Cleave, CardIds.IronWave, CardIds.Flurry },
+                    new[]
+                    {
+                        CardIds.Cleave, CardIds.IronWave, CardIds.Flurry,
+                        CardIds.HeavyBlow, CardIds.Fortify, CardIds.TwinCut,
+                    },
+                };
+
+                string[][] extraRelics =
+                {
+                    new string[0],
+                    new[] { RelicIds.WarDrum, RelicIds.ThickHide },
+                    new[]
+                    {
+                        RelicIds.WarDrum, RelicIds.ThickHide, RelicIds.CleftMask, RelicIds.LinenWrap,
+                    },
+                };
+
+                string[] labels = { "裸牌组", "+3 张牌 / 2 遗物", "+6 张牌 / 4 遗物" };
+
+                // 【S81】两层的守门人分开测：第 2 层那只（灰烬君王）有 50% 二阶段，
+                // 只看一场的话没法判断"第二层是不是明显更难"。
+                // 第 2 层的精英也放进来：它现在是整局最硬的一场，只看初始牌组判断不了"成长后够不够"。
+                string[] bossIds =
+                {
+                    EncounterIds.BossWarden, EncounterIds.BossWardenAct2, EncounterIds.EliteAshTrio,
+                };
+
+                for (int bIdx = 0; bIdx < bossIds.Length; bIdx++)
+                {
+                    for (int g = 0; g < labels.Length; g++)
+                    {
+                        int wins = 0, turnsSum = 0, hpSum = 0;
+
+                        for (int t = 0; t < runs; t++)
+                        {
+                            GameFlow f = BuildFlow(9500 + t * 41 + g + bIdx * 7);
+
+                            f.Relics = PrototypeContent.BuildRelics();
+                            f.Run.RelicCatalog = f.Relics;
+
+                            f.Run.Deck.Clear();
+                            f.Run.Deck.AddRange(PrototypeContent.BuildPlayerDeck());
+                            for (int c = 0; c < extraCards[g].Length; c++) f.Run.Deck.Add(extraCards[g][c]);
+                            for (int r = 0; r < extraRelics[g].Length; r++) f.Run.GrantRelic(extraRelics[g][r]);
+
+                            f.Run.PlayerHp = f.Run.PlayerMaxHp;
+
+                            int turns, hpLeft;
+                            if (DiagFight(f, bossIds[bIdx], out turns, out hpLeft)) wins++;
+                            turnsSum += turns;
+                            hpSum += hpLeft;
+                        }
+
+                        Console.WriteLine("[平衡] " + labels[g] + " vs " + bossIds[bIdx] + "：胜 " + wins + "/" + runs
+                                          + "　平均 " + (turnsSum / (double)runs).ToString("0.0") + " 回合"
+                                          + "　平均剩血 " + (hpSum / (double)runs).ToString("0.0"));
+                    }
+                }
+            }
+
+            // ——— AL1：牌库与弃牌堆都空时，抽牌类卡仍可打出 ———
+            // 【为什么钉这条】用户反馈"抽牌堆和弃牌堆都没牌时，「抢攻」用不了"。
+            // 查过 CanPlay / TryPlayCard，逻辑层没有"牌库空就禁打"的规则 ——
+            // 所以先用实测确认到底是不是逻辑层的问题，而不是靠读代码下结论。
+            //
+            // 【为什么"应该能打"】「抢攻」是 0 费 + 得 1 能量 + 抽 1 张。
+            // 抽不到牌只说明**那一条效果**没东西可抽，不代表整张牌无效 ——
+            // 它照样给你 1 点能量。把它禁掉等于因为“附赠效果没生效”而剥夺“主要效果”。
+            GameFlow alFlow = BuildFlow(seed: 67);
+            CombatManager alM = EnterCombat(alFlow);
+            CombatState al = alM != null ? alM.State : null;
+
+            if (al != null)
+            {
+                al.Hand.Clear();
+                al.DrawPile.Clear();
+                al.DiscardPile.Clear();
+                al.Energy = 0;                     // 抢攻 0 费：能量 0 也该能打
+
+                CardInstance alPress = new CardInstance(9301, CardIds.Press);
+                al.AddToHand(alPress);
+
+                string alWhy;
+                bool alCan = alM.CanPlay(alPress, out alWhy);
+                string alCanWhy = alWhy;
+                bool alPlayed = alM.TryPlayCard(alPress.Uid, null, out alWhy);
+
+                Assert(alCan && alPlayed,
+                       "AL1 ★牌库与弃牌堆都空时「抢攻」仍可打出（抽不到牌 ≠ 整张牌无效）"
+                       + " —— CanPlay=" + alCan + "（" + (alCanWhy ?? "-") + "）"
+                       + " Played=" + alPlayed + "（" + (alWhy ?? "-") + "）");
+
+                Assert(al.Energy == 1,
+                       "AL2 「抢攻」在抽不到牌时仍然给 1 点能量 —— 实测 " + al.Energy);
+
+                // ★ 这条是这次真凶的回归断言
+                // 牌打出后先进弃牌堆、再结算效果 ⇒ Draw 1 会把它自己从弃牌堆抽回手上，
+                // 表现为"打出去又回到手上"（玩家：这张牌用不了），而且 0 费还能反复刷能量。
+                Assert(!al.Hand.Contains(alPress) && al.DiscardPile.Contains(alPress),
+                       "AL3 ★打出的抽牌卡不会把自己抽回来（牌库空时也不例外）"
+                       + " —— 手牌含它=" + al.Hand.Contains(alPress)
+                       + " 弃牌堆含它=" + al.DiscardPile.Contains(alPress));
+            }
+
+            // ——— AM1/AM2：过抽时抽牌卡不会把自己抽回来 ———
+            //
+            // 【这条覆盖的是 S57 修的那个 bug 的最极端形态】牌库与弃牌堆**都空**，
+            // 一张"抽 2"的牌打出去时，若它已经躺在弃牌堆里，两次抽牌就会把它自己抽回来
+            // （第二次抽还会再洗一次）。修法是"先离手 → 结算 → 再定去向"。
+            // 之前池子里所有"抽 2"都标了消耗，打完就走，这个边界走不到 —— 现在有「勘察」了。
+            GameFlow amFlow = BuildFlow(seed: 71);
+            CombatManager amM = EnterCombat(amFlow);
+            CombatState am = amM != null ? amM.State : null;
+
+            if (am != null)
+            {
+                am.Hand.Clear();
+                am.DrawPile.Clear();
+                am.DiscardPile.Clear();
+                am.Energy = 5;
+
+                CardInstance amSurvey = new CardInstance(9401, CardIds.Survey);
+                am.AddToHand(amSurvey);
+
+                string amWhy;
+                bool amPlayed = amM.TryPlayCard(amSurvey.Uid, null, out amWhy);
+
+                Assert(amPlayed,
+                       "AM1 「勘察」（1 费抽 2、不消耗）在牌库全空时仍可打出 —— " + (amWhy ?? ""));
+
+                Assert(!am.Hand.Contains(amSurvey) && am.DiscardPile.Contains(amSurvey),
+                       "AM2 ★过抽不会把打出的牌自己抽回来（牌库与弃牌堆都空时也不例外）"
+                       + " —— 手牌含它=" + am.Hand.Contains(amSurvey)
+                       + " 弃牌堆含它=" + am.DiscardPile.Contains(amSurvey));
+
+                // 牌库只剩 1 张、要抽 2 张：抽走那一张后第二次抽牌不该把弃牌堆**当场**洗回来
+                am.Hand.Clear();
+                am.DiscardPile.Clear();
+                am.DrawPile.Clear();
+
+                CardInstance amSurvey2 = new CardInstance(9402, CardIds.Survey);
+                CardInstance amOne = new CardInstance(9403, CardIds.Strike);
+                am.AddToHand(amSurvey2);
+                am.DrawPile.Add(amOne);
+
+                amM.TryPlayCard(amSurvey2.Uid, null, out amWhy);
+
+                Assert(am.Hand.Contains(amOne) && !am.Hand.Contains(amSurvey2),
+                       "AM3 ★牌库只剩 1 张时抽 2：抽走那一张，第二次抽空 —— 不会把刚打出的自己凑数"
+                       + " —— 手牌含打击=" + am.Hand.Contains(amOne)
+                       + " 含自己=" + am.Hand.Contains(amSurvey2));
+            }
+
+            // AG7 战术笔记：开场手牌 = 上限 + 2
+            // 【这条钉的是钩子的执行顺序】钩子若排在"补满手牌"之前，抽 2 张会被补牌吃掉，
+            // 玩家会觉得"这遗物没效果"—— 而代码里看起来完全正常。
+            GameFlow agFlow = BuildFlow(seed: 41);
+            CombatManager agM = EnterCombat(agFlow, RelicIds.TacticalNotes);
+            int agHand = agM != null && agM.State != null ? agM.State.Hand.Count : -1;
+            int agHandCap = agM != null && agM.State != null ? agM.State.HandSize : 0;
+            Assert(agHand == agHandCap + 2,
+                   "AG7 ★战术笔记：开场手牌 = 上限 + 2（实测 " + agHand + " / 上限 " + agHandCap
+                   + "）—— 少于那就是抽牌钩子又被补牌逻辑吃掉了");
         }
 
         // ══════════════════════════════════════════════════════════
@@ -5563,11 +8814,180 @@ namespace Yx3d.Headless
         }
 
         /// <summary>
+        /// 场景 AP：黑夜模式把 × 换成内容（S112）。
+        ///
+        /// 【为什么这段必须能离线跑】它是纯数据变换（改 Kind / 填 EncounterId），
+        /// 一旦写错，玩家要么撞上"没有内容的节点"（进去什么都不发生），
+        /// 要么在守门排绕开 boss 直接走到层底 —— 两种都不报错。
+        /// </summary>
+        private static void ScenarioAL_BlockedRefill()
+        {
+            Banner("场景 AP · 黑夜替换 ×：守门排保留 / 全部替换 / 不换火堆 / 内容有效");
+
+            List<MapNodeSpec> nodes = new List<MapNodeSpec>();
+            nodes.Add(MapNodeSpec.Enemy("r1c", 0f, 3f, EncounterIds.Slime));
+            nodes.Add(MapNodeSpec.Blocked("r1l", -1.1f, 3f));
+            nodes.Add(MapNodeSpec.Blocked("r1r", 1.1f, 3f));
+            nodes.Add(MapNodeSpec.Blocked("r2l", -1.1f, 6f));
+            nodes.Add(MapNodeSpec.Blocked("r2r", 1.1f, 6f));
+            nodes.Add(MapNodeSpec.Boss("boss", 0f, 22.2f, EncounterIds.BossWarden));
+            nodes.Add(MapNodeSpec.Blocked("guard_l", -1.1f, 22.2f));
+            nodes.Add(MapNodeSpec.Blocked("guard_r", 1.1f, 22.2f));
+
+            int enemies, events, elites;
+            NodeMapGenerator.FillBlockedAsContent(nodes, 12345, 1, out enemies, out events, out elites);
+
+            Assert(nodes.Find(n => n.Id == "guard_l").Kind == MapNodeKind.Blocked
+                   && nodes.Find(n => n.Id == "guard_r").Kind == MapNodeKind.Blocked,
+                   "AP1 ★守门排的 × 必须原样保留（否则能绕过 boss 走到层底）");
+
+            Assert(enemies + events + elites == 4,
+                   "AP2 非守门排的 4 个 × 全部被替换（实际 敌 " + enemies
+                   + " / 事 " + events + " / 精 " + elites + "）");
+
+            int stillBlocked = 0;
+            int badContent = 0;
+            int restSites = 0;
+
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                MapNodeSpec n = nodes[i];
+                if (n.Id == "guard_l" || n.Id == "guard_r") continue;
+
+                if (n.Kind == MapNodeKind.Blocked) stillBlocked++;
+
+                // 战斗类必须有遭遇；事件类必须有事件定义。缺任何一个 = 走进去什么都不发生。
+                if (MapNodeSpec.IsCombat(n.Kind) && string.IsNullOrEmpty(n.EncounterId)) badContent++;
+                if (n.Kind == MapNodeKind.Event && string.IsNullOrEmpty(n.EventDefId)) badContent++;
+                if (n.EventDefId == EventNodeIds.RestSite) restSites++;
+            }
+
+            Assert(stillBlocked == 0, "AP3 非守门排不应再残留 ×（实际 " + stillBlocked + "）");
+            Assert(badContent == 0, "AP4 替换后的节点都带内容 id（缺 id 的表现是「进去什么都没发生」）");
+            Assert(restSites == 0, "AP5 不换火堆（夜里唯一的导航锚点）");
+
+            // 可复现：同一个种子跑两次结果必须一样，否则"同一局的截图对不上"。
+            List<MapNodeSpec> again = new List<MapNodeSpec>();
+            again.Add(MapNodeSpec.Blocked("a", -1.1f, 3f));
+            again.Add(MapNodeSpec.Blocked("b", 1.1f, 3f));
+            List<MapNodeSpec> again2 = new List<MapNodeSpec>();
+            again2.Add(MapNodeSpec.Blocked("a", -1.1f, 3f));
+            again2.Add(MapNodeSpec.Blocked("b", 1.1f, 3f));
+
+            int e1, v1, l1, e2, v2, l2;
+            NodeMapGenerator.FillBlockedAsContent(again, 777, 1, out e1, out v1, out l1);
+            NodeMapGenerator.FillBlockedAsContent(again2, 777, 1, out e2, out v2, out l2);
+
+            Assert(again[0].Kind == again2[0].Kind && again[0].EncounterId == again2[0].EncounterId
+                   && again[1].Kind == again2[1].Kind && again[1].EventDefId == again2[1].EventDefId,
+                   "AP6 同种子两次替换结果一致（否则截图与实测无法复现）");
+
+            // 分布：单看一个种子容易骗人（AP2 那个种子恰好 4 个全是敌人）。
+            // 跑 30 个种子统计占比 —— 如果权重写错（比如条件写反），这里会立刻红。
+            int sumEnemy = 0, sumEvent = 0, sumElite = 0;
+            for (int s = 1; s <= 30; s++)
+            {
+                List<MapNodeSpec> batch = new List<MapNodeSpec>();
+                for (int k = 0; k < 7; k++) batch.Add(MapNodeSpec.Blocked("x" + k, 0f, 3f * k));
+
+                int a, b, c;
+                NodeMapGenerator.FillBlockedAsContent(batch, s * 101, 1, out a, out b, out c);
+                sumEnemy += a;
+                sumEvent += b;
+                sumElite += c;
+            }
+
+            int sum = sumEnemy + sumEvent + sumElite;
+            float share = sum > 0 ? (float)sumEnemy / sum : 0f;
+            Assert(sum == 210 && share > 0.45f && share < 0.80f,
+                   "AP7 30 个种子 × 7 个槽位的分布接近权重（敌人 " + sumEnemy + " / 事件 " + sumEvent
+                   + " / 精英 " + sumElite + "，敌人占比 " + share.ToString("0.00") + "）");
+        }
+
+        /// <summary>
         /// 场景 AC：金币（S31）。
         ///
         /// 【为什么这几条值得钉住】余额是"商店 / 战斗奖励"两处共写的同一份数，
         /// 而它的错误方向**特别安静**：扣成负数在界面上只表现为"显示 0"，
         /// 等到玩家发现"买了东西但钱没扣 / 钱扣了东西没到"时，早就不知道是哪一层了。
+        /// <summary>
+        /// 场景 AG：黑夜模式的可见度规则（S93）。
+        ///
+        /// 【为什么这几条非断言不可】三条规则错了都**不报错**，只表现为"手感不对"：
+        ///   · far ≤ near → 远处的节点永远停在半透明，走廊里浮着一层幽灵图标；
+        ///   · 可见度不单调 → 往前走反而更看不清，玩家会以为卡了；
+        ///   · Approach 越过目标 → 黑夜过渡结束时闪一下。
+        /// 这些在编辑器里"看一会儿"很难发现，跑一遍数字就钉死了。
+        /// </summary>
+        private static void ScenarioAJ_NightMode()
+        {
+            Banner("场景 AJ · 黑夜模式：近亮远暗 / 单调 / 退化不死循环 / 过渡精确抵达");
+
+            const float near = NightModeMath.DefaultNearDistance;
+            const float far = NightModeMath.DefaultFarDistance;
+
+            Assert(near > 0f && far > near,
+                   "AJ1 默认参数自洽：near > 0 且 far > near（实际 " + near + " / " + far + "）");
+
+            Assert(NightModeMath.VisibilityForDistance(0f, near, far) == 1f,
+                   "AJ2 脚下 → 1");
+            Assert(NightModeMath.VisibilityForDistance(near, near, far) == 1f,
+                   "AJ3 边界 near 处仍然是 1（不能提前开始变淡）");
+            Assert(NightModeMath.VisibilityForDistance(far, near, far) == 0f,
+                   "AJ4 边界 far 处已经是 0");
+            Assert(NightModeMath.VisibilityForDistance(far + 50f, near, far) == 0f,
+                   "AJ5 再远也不会变成负数");
+
+            // 单调：每 0.25 m 采样一次，任何一处"变亮"都是错的。
+            bool monotonic = true;
+            float prev = 1f;
+            for (float d = 0f; d <= far + 5f; d += 0.25f)
+            {
+                float v = NightModeMath.VisibilityForDistance(d, near, far);
+                if (v > prev + 1e-6f) { monotonic = false; break; }
+                prev = v;
+            }
+            Assert(monotonic, "AJ6 可见度随距离单调不增（远处不会比近处更亮）");
+
+            float mid = NightModeMath.VisibilityForDistance((near + far) * 0.5f, near, far);
+            Assert(mid > 0.1f && mid < 0.9f,
+                   "AJ7 中段是过渡区而不是硬边（" + mid.ToString("F2") + " 应落在 0.1~0.9）");
+
+            // 退化：far ≤ near 只可能是调参填错，必须退回硬边而不是"永远半透明"。
+            float degenerateNear = NightModeMath.VisibilityForDistance(near - 0.1f, near, near - 1f);
+            float degenerateFar = NightModeMath.VisibilityForDistance(near + 0.1f, near, near - 1f);
+            Assert(degenerateNear == 1f && degenerateFar == 0f,
+                   "AJ8 ★far ≤ near 退化成硬边：近 1 / 远 0（实际 " + degenerateNear + " / " + degenerateFar + "）");
+
+            Assert(NightModeMath.TintForDarkness(0f, 0.3f) == 1f,
+                   "AJ9 白天不压暗（系数 1）");
+            Assert(Math.Abs(NightModeMath.TintForDarkness(1f, 0.3f) - 0.3f) < 1e-5f,
+                   "AJ10 全黑时保留 30% 颜色（不是变成纯黑剪影）");
+
+            float two = NightModeMath.Approach(0f, 1f, 0.5f, 1f);
+            Assert(Math.Abs(two - 0.5f) < 1e-5f,
+                   "AJ11 过渡按秒推进：1 秒的路程走 0.5 秒 → 0.5（实际 " + two + "）");
+            Assert(NightModeMath.Approach(0.9f, 1f, 10f, 1f) == 1f,
+                   "AJ12 一步跨过目标时夹在 1，不会越过再回来（否则过渡末尾会闪）");
+            Assert(NightModeMath.Approach(0.4f, 1f, 0f, 1f) == 0.4f,
+                   "AJ13 dt = 0 时原地不动（暂停时不能被推着走）");
+            Assert(NightModeMath.Approach(0.4f, 1f, 0.1f, 0f) == 1f,
+                   "AJ14 seconds = 0 视为立即到位，而不是除零");
+
+            // ——— C 层：揭晓规则 ———
+            const float reveal = NightModeMath.DefaultRevealDistance;
+
+            Assert(NightModeMath.ShouldReveal(1f, reveal, 1f),
+                   "AJ15 夜里走近（1 m）→ 揭晓真实图标");
+            Assert(!NightModeMath.ShouldReveal(20f, reveal, 1f),
+                   "AJ16 夜里远处（20 m）→ 未知碑（这是 C 层存在的全部意义）");
+            Assert(NightModeMath.ShouldReveal(20f, reveal, 0f),
+                   "AJ17 白天（darkness=0）恒揭晓：遮蔽只在夜里成立");
+            Assert(NightModeMath.ShouldReveal(reveal, reveal, 1f)
+                   && !NightModeMath.ShouldReveal(reveal + 0.1f, reveal, 1f),
+                   "AJ18 边界：正好 reveal 距离已揭晓，再远 0.1 m 就是碑（否则会读成触发半径的 bug）");
+        }
+
         /// </summary>
         private static void ScenarioAC_Gold()
         {
@@ -5750,6 +9170,34 @@ namespace Yx3d.Headless
                     continue;
                 }
 
+                // 条件行动（S41）：阈值边界必须"到点就换"。
+                // 用一只假敌人验规则本身 —— 不依赖任何真实敌人，也就不会被数值改动影响。
+                if (spec.EnragedDeck != null && spec.EnragedDeck.Count > 0 && spec.EnragedAtHpPercent > 0)
+                {
+                    int pct = spec.EnragedAtHpPercent;
+                    List<string> above = EnemyActionPicker.DeckFor(spec, pct * 100 + 1, 10000);
+                    List<string> at = EnemyActionPicker.DeckFor(spec, pct * 100, 10000);
+
+                    if (ReferenceEquals(above, spec.EnragedDeck))
+                        brokenRefs.Add(spec.Id + "（血量还在阈值以上就已经暴走）");
+                    if (!ReferenceEquals(at, spec.EnragedDeck))
+                        brokenRefs.Add(spec.Id + "（血量降到阈值却没有暴走）");
+                }
+
+                // 二阶段（S41）：暴走表同样是"按顺序轮转的招式表"，引用写错一样会静默发呆。
+                if (spec.EnragedDeck != null && spec.EnragedDeck.Count > 0)
+                {
+                    if (spec.EnragedAtHpPercent <= 0)
+                        brokenRefs.Add(spec.Id + "（配了暴走表却没有血量阈值，永远不会启用）");
+
+                    for (int k = 0; k < spec.EnragedDeck.Count; k++)
+                    {
+                        moveCount++;
+                        if (!lib.TryGet(spec.EnragedDeck[k], out _))
+                            brokenRefs.Add(spec.Id + " 暴走 → " + spec.EnragedDeck[k] + "（卡表里没有）");
+                    }
+                }
+
                 for (int i = 0; i < spec.Deck.Count; i++)
                 {
                     moveCount++;
@@ -5856,7 +9304,16 @@ namespace Yx3d.Headless
 
             RunOneEnemyTurn(warden, factory, lib);
 
-            Assert(warden.Enemies[0].Block == enemyBlockBefore + 12
+            // 【S71】护甲值从招式表里读，不写死 —— 这条断言要钉的是"加给谁"，
+            // 数值调一次（12 → 16）不该让它变红。
+            CardSpec bulwarkSpec;
+            lib.TryGet(CardIds.WardenBulwark, out bulwarkSpec);
+            int bulwarkBlock = bulwarkSpec != null && bulwarkSpec.Effects.Count > 0
+                ? bulwarkSpec.Effects[0].Magnitude
+                : 0;
+
+            Assert(bulwarkBlock > 0
+                   && warden.Enemies[0].Block == enemyBlockBefore + bulwarkBlock
                    && warden.Player.Block == playerBlockBefore,
                    "AA5 黑曜壁垒加的是**敌人自己**的护甲（敌人 " + enemyBlockBefore + " → "
                    + warden.Enemies[0].Block + "，玩家仍是 " + warden.Player.Block + "）");
@@ -5870,11 +9327,46 @@ namespace Yx3d.Headless
             pay.Player.Block = 20;
             pay.Player.AddStatus(StatusKind.Deferred, 12);
 
+            // 【S81】挂上的那次不结账，要调两次才到期。
+            StatusRuntime.OnTurnStart(pay, new EventSink(), pay.Player, pay.Damage);
             StatusRuntime.OnTurnStart(pay, new EventSink(), pay.Player, pay.Damage);
 
             Assert(pay.Player.Hp == 987 && pay.Player.Block == 20 && pay.Player.GetStatus(StatusKind.Deferred) == 0,
                    "AA6 延迟伤害 12 点：20 护甲一点没减、血量 999 → " + pay.Player.Hp
                    + "、账上清零（「挡不住，只能抢时间」是这张牌的规则，不是 bug）");
+
+            // ——— BY：敌人护甲的生命周期（S86）———
+            //
+            // 【钉什么】这条是用户实测报出来的：敌人头顶显示了"护甲"意图图标，
+            // 但打上去一点甲都没有。根因是清算阶段（紧跟在敌人回合之后）把敌人护甲抹掉了 ——
+            // 敌人这回合叠的甲，下一帧就没了，玩家一次也看不到。
+            //
+            // 修完之后语义应该和玩家对称：**护甲的有效期是"到自己的下个回合开始"**。
+            {
+                CombatState bst = NewSoloEnemy(factory, enemies, EnemyIds.Warden, 105);
+                CardResolver bResolver = factory.CreateResolver();
+
+                // Warden 的牌序：[崩裂一击, 黑曜壁垒, 蓄能裂变, 断层余震]
+                bst.Turn = 2;
+                bst.RunEnemyTurn(new EventSink(), bResolver, lib);
+
+                int bBlock = bst.Enemies[0].Block;
+                Assert(bBlock > 0,
+                       "BY1 敌人给自己叠的甲要留在身上（实测 " + bBlock + "）——不然意图图标就是撒谎");
+
+                bst.Cleanup(new EventSink());
+                Assert(bst.Enemies[0].Block == bBlock,
+                       "BY2 ★清算阶段不再抹掉敌人护甲（S86 之前的 bug：这里清 = 叠完当帧就没）");
+
+                bst.BeginPlayerTurn(new EventSink());
+                Assert(bst.Enemies[0].Block == bBlock,
+                       "BY3 ★玩家回合开始时敌人护甲仍在 " + bBlock + " —— 玩家这一回合的攻击要先破它");
+
+                bst.Turn = 3;                                   // 第 3 张 = 蓄能裂变（不加甲）
+                bst.RunEnemyTurn(new EventSink(), bResolver, lib);
+                Assert(bst.Enemies[0].Block == 0,
+                       "BY4 敌人新回合开始时旧甲作废（和玩家在 BeginPlayerTurn 清甲对称）");
+            }
 
             // ——— AA7：boss 的战斗节奏可读（打 → 缩 → 蓄力 → 砸）———
             EnemySpec boss;

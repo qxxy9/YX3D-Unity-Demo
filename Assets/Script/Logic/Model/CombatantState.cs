@@ -55,6 +55,20 @@ namespace Yx3d.Logic
         // 下标访问零哈希、零分配；而状态种类是编译期枚举，数组长度固定。
         private readonly int[] _status = new int[StatusCatalog.Count];
 
+        /// <summary>
+        /// 延迟伤害的"还没到期"标记（S81）。
+        ///
+        /// 【为什么需要它】原来的实现是"挂上 → 下一次自己的回合开始就结账"，
+        /// 而敌人挂 Deferred 的时机恰好是**敌人回合**，紧跟着就是玩家回合开始 ——
+        /// 于是玩家看到的顺序是：boss 说「蓄能」→ 我还没出牌 → 血已经掉了。
+        /// 那不是延迟，是即时伤害加了一段说明文字（注释一直写着"玩家有整整一个回合"，
+        /// 但代码里从来没有那个回合）。
+        ///
+        /// 【现在的节奏】挂上时置 true；本人下一次回合开始只把标记清掉、**不扣血**；
+        /// 再下一次回合开始才结账。玩家因此真的有一整个可行动回合。
+        /// </summary>
+        public bool DeferredArmed;
+
         public CombatantState(string id, string specId, string displayName, bool isPlayer, int maxHp)
         {
             Id = id;
@@ -117,6 +131,9 @@ namespace Yx3d.Logic
 
             int v = _status[i] + stacks;
             _status[i] = v > 0 ? v : 0;
+
+            // 新挂上（或加码）的延迟伤害要重新走一遍"下回合才到期"。
+            if (kind == StatusKind.Deferred && stacks > 0) DeferredArmed = true;
         }
 
         /// <summary>直接设成某个值（衰减、清零用）。同样钳在 0。</summary>

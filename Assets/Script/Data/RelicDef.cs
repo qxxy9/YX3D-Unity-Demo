@@ -33,6 +33,15 @@ namespace Yx3d.Data
         /// <summary>不可移除（角色特性）。现在没有"失去遗物"的机制，它只影响掉落候选。</summary>
         public bool IsIntrinsic;
 
+        /// <summary>会不会进随机掉落池（S92）。诅咒遗物为 false —— 只从事件里买。</summary>
+        public bool Droppable = true;
+
+        /// <summary>
+        /// 效果由宿主结算、本件只负责展示（S113）。目前只有夜行契约。
+        /// 它让 Y3 那条"每件遗物都得有载荷"放过这一件 —— 理由见 RelicDefinition.HostDriven。
+        /// </summary>
+        public bool HostDriven;
+
         /// <summary>开局修正（整局一次）。加区 / 乘区由 Mode 决定。</summary>
         public List<RelicStatDef> Stats = new List<RelicStatDef>();
 
@@ -54,6 +63,8 @@ namespace Yx3d.Data
                 DisplayName = DisplayName,
                 Description = Description,
                 IsIntrinsic = IsIntrinsic,
+                Droppable = Droppable,
+                HostDriven = HostDriven,
             };
 
             // 资产里的列表可能因为"手工新建资产"而为 null，这里统一成空表，

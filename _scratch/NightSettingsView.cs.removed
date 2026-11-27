@@ -1,0 +1,147 @@
+// L4 表现层 · 局内设置面板（S112）
+//
+// 【为什么不在开始界面】
+// 开始界面只在启动时出现一次。玩家读档直接进游戏、或者玩到一半想关掉黑夜，
+// 就再也没有入口了 —— 用户的原话是"存档读档时也能更改，不能放在开始界面"。
+//
+// 【为什么只改观感，不改地图】
+// 黑夜模式同时改两件事：观感（压暗 + 遮蔽）和地图结构（把非守门排的 × 换成内容）。
+// 后者在**进入本局时**按种子生成，改不了 —— 改它等于重开一局，会把进度、已消耗的节点
+// 和当前战斗全冲掉。所以这里的勾选**只切换观感**，并在面板上写明这一点；
+// 想让地图也变，下次进游戏（新局或读档）时按当时的设置重新生成。
+//
+// 【为什么按 Esc 而不是常驻 HUD】
+// 常驻会把"这还是不是个游戏"的问题摆到画面中央。Esc 是这类面板的通用入口，
+// 而且游戏内 Esc 目前是空的（图鉴的 Esc 在开始场景，不冲突）。
+
+using UnityEngine;
+using UnityEngine.UI;
+
+public class NightSettingsView : MonoBehaviour
+{
+    /// <summary>勾选变化。参数 = 新的开关值，宿主据此立刻应用/撤销夜色。</summary>
+    public System.Action<bool> NightToggled;
+
+    /// <summary>面板关闭。宿主用它恢复输入锁。</summary>
+    public System.Action Closed;
+
+    private Image _tick;
+    private Text _hint;
+
+    public bool IsOpen { get { return gameObject.activeSelf; } }
+
+    public static NightSettingsView Create(Transform parent)
+    {
+        GameObject go = new GameObject("NightSettings", typeof(RectTransform));
+        go.transform.SetParent(parent, false);
+
+        NightSettingsView view = go.AddComponent<NightSettingsView>();
+        view.Build();
+        go.SetActive(false);
+        return view;
+    }
+
+    public void Open()
+    {
+        gameObject.SetActive(true);
+        transform.SetAsLastSibling();
+        Refresh();
+    }
+
+    public void Close()
+    {
+        gameObject.SetActive(false);
+        if (Closed != null) Closed();
+    }
+
+    private void Update()
+    {
+        // 面板自己处理关闭，宿主不用再管 —— 否则"关闭"会有两条路径，
+        // 迟早出现一条忘了恢复输入锁。
+        // Esc 与 F2 都认：编辑器里 Esc 常被 Unity 吃掉（见 GameFlowHost 的注释）。
+        if (IsOpen && (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.F2))) Close();
+    }
+
+    // ———————————————————————————————————————————————— 构建
+
+    private void Build()
+    {
+        UiRoot.Ensure();
+
+        RectTransform root = (RectTransform)transform;
+        UiKit.Stretch(root);
+
+        // 半透明底：既是视觉上的"暂停感"，也挡住背后的点击（raycastTarget 默认开）。
+        Image dim = UiKit.Panel("Dim", root, 0, new Color(0.02f, 0.02f, 0.03f, 0.78f));
+        UiKit.Stretch(dim.rectTransform);
+
+        RectTransform panel = UiKit.Rect("Panel", root);
+        UiKit.Anchor(panel, 0.5f, 0.5f, Vector2.zero, new Vector2(460f, 300f));
+
+        Image bg = UiKit.Panel("Bg", panel, 14, new Color(0.10f, 0.11f, 0.13f, 0.98f));
+        UiKit.Stretch(bg.rectTransform);
+
+        Text title = UiKit.Label("Title", panel, 30, FontStyle.Bold, TextAnchor.MiddleCenter,
+                                 new Color(0.92f, 0.91f, 0.86f));
+        UiKit.Anchor(title.rectTransform, 0.5f, 0.5f, new Vector2(0f, 104f), new Vector2(400f, 40f));
+        title.text = "设置";
+
+        // ——— 勾选框 ———
+        RectTransform row = UiKit.Rect("NightRow", panel);
+        UiKit.Anchor(row, 0.5f, 0.5f, new Vector2(0f, 30f), new Vector2(360f, 44f));
+
+        Button rowButton = row.gameObject.AddComponent<Button>();
+        Image hit = UiKit.Panel("Hit", row, 0, new Color(1f, 1f, 1f, 0.004f));
+        UiKit.Stretch(hit.rectTransform);
+        hit.raycastTarget = true;
+        rowButton.targetGraphic = hit;
+        rowButton.onClick.AddListener(OnToggle);
+
+        Image box = UiKit.Panel("Box", row, 6, new Color(0.17f, 0.18f, 0.21f));
+        UiKit.Anchor(box.rectTransform, 0.5f, 0.5f, new Vector2(-140f, 0f), new Vector2(28f, 28f));
+
+        _tick = UiKit.Panel("Tick", box.rectTransform, 4, new Color(0.52f, 0.80f, 0.62f));
+        UiKit.Anchor(_tick.rectTransform, 0.5f, 0.5f, Vector2.zero, new Vector2(15f, 15f));
+
+        Text label = UiKit.Label("Label", row, 24, FontStyle.Normal, TextAnchor.MiddleLeft,
+                                 new Color(0.88f, 0.87f, 0.82f));
+        UiKit.Anchor(label.rectTransform, 0.5f, 0.5f, new Vector2(20f, 0f), new Vector2(220f, 30f));
+        label.text = "黑夜模式";
+
+        // 说明文字：把"只改观感"这件事写在玩家面前，而不是藏在注释里。
+        _hint = UiKit.Label("Hint", panel, 16, FontStyle.Normal, TextAnchor.MiddleCenter,
+                            new Color(0.62f, 0.62f, 0.66f));
+        UiKit.Anchor(_hint.rectTransform, 0.5f, 0.5f, new Vector2(0f, -40f), new Vector2(400f, 44f));
+        _hint.text = "只影响画面明暗与遮蔽；地图结构在进入本局时已确定";
+
+        // ——— 关闭 ———
+        RectTransform closeRt = UiKit.Rect("Close", panel);
+        UiKit.Anchor(closeRt, 0.5f, 0.5f, new Vector2(0f, -112f), new Vector2(240f, 56f));
+
+        Image closeBg = UiKit.Panel("Bg", closeRt, 10, new Color(0.24f, 0.26f, 0.30f));
+        UiKit.Stretch(closeBg.rectTransform);
+        closeBg.raycastTarget = true;
+
+        Button closeButton = closeRt.gameObject.AddComponent<Button>();
+        closeButton.targetGraphic = closeBg;
+        closeButton.onClick.AddListener(Close);
+
+        Text closeLabel = UiKit.Label("Label", closeRt, 24, FontStyle.Bold, TextAnchor.MiddleCenter,
+                                      new Color(0.92f, 0.91f, 0.88f));
+        UiKit.Stretch(closeLabel.rectTransform);
+        closeLabel.text = "关闭";
+    }
+
+    private void OnToggle()
+    {
+        NightModeSetting.Enabled = !NightModeSetting.Enabled;
+        Refresh();
+
+        if (NightToggled != null) NightToggled(NightModeSetting.Enabled);
+    }
+
+    private void Refresh()
+    {
+        if (_tick != null) _tick.enabled = NightModeSetting.Enabled;
+    }
+}

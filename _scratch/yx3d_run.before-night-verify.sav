@@ -1,0 +1,17 @@
+yx3d-save v1
+seed=-690674005
+character=scavenger
+act=1
+hp=52
+maxHp=52
+gold=114
+combats=1
+x=1.27519667
+z=6.571428
+yaw=323.036163
+pitch=11.4400082
+node=
+encounter=
+deck=strike,strike,corrode,defend,defend,quick_turn,hollow_ring
+relics=relic_wide_pouch,relic_war_drum,relic_night_pact
+resolved=node_r1c,node_r1l,node_r1r

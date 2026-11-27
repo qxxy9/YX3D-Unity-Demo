@@ -1,0 +1,19 @@
+yx3d-save v1
+seed=-912115835
+character=oathsworn
+night=1
+act=1
+hp=66
+maxHp=72
+gold=114
+combats=4
+hpPenalty=0
+x=-0.0450258777
+z=4.476752
+yaw=1.17246926
+pitch=0
+node=
+encounter=
+deck=strike,strike,strike,bash,defend,defend,discover
+relics=relic_iron_ring,relic_worn_amulet,relic_night_pact
+resolved=node_r1c,node_r1l,node_r1r

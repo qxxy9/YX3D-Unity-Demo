@@ -1,0 +1,21 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2ba167e8505924548a8414d70961c324, type: 3}
+  m_Name: event_slag_scale
+  m_EditorClassIdentifier: 
+  Id: event_slag_scale
+  Title: "\u7194\u6E23\u7684\u79E4"
+  Description: "\u4E00\u6746\u79E4\u540A\u5728\u534A\u7A7A\uFF0C\u79E4\u76D8\u91CC\u51DD\u7740\u4E00\u5C42\u9ED1\u4EAE\u7684\u58F3\u3002\u4F60\u628A\u624B\u6307\u653E\u4E0A\u53BB\uFF0C\u5B83\u81EA\u5DF1\u5F80\u4E0B\u6C89\u4E86\u4E00\u683C\uFF0C\u50CF\u65E9\u77E5\u9053\u4F60\u4F1A\u6765\u3002"
+  Options:
+  - scale_weigh
+  - leave_chest
+  PoolId: 

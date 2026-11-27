@@ -65,6 +65,53 @@ namespace Yx3d.Logic
         }
     }
 
+    /// <summary>
+    /// 敌人"这一回合出哪张牌"的**唯一入口**（S41）。
+    ///
+    /// 【为什么必须唯一】意图预告和真正出手如果各写一遍选招逻辑，
+    /// 某天加条件（比如半血换表）只会改到其中一边 —— 玩家看到的预告就和实际不符。
+    /// 那种 bug 不会报错，只会让"读意图做决策"这个核心玩法失效。
+    /// </summary>
+    public static class EnemyActionPicker
+    {
+        /// <summary>这只敌人现在该用哪张招式表（考虑血量阈值）。</summary>
+        public static List<string> DeckFor(EnemySpec spec, CombatantState enemy)
+        {
+            if (enemy == null) return DeckFor(spec, 0, 0);
+            return DeckFor(spec, enemy.Hp, enemy.MaxHp);
+        }
+
+        /// <summary>
+        /// 纯整数版本：**为了能被无头断言直接调用**（不需要造一个 CombatantState）。
+        /// 规则只有一条：血量百分比 ≤ 阈值时换成暴走表。
+        /// </summary>
+        public static List<string> DeckFor(EnemySpec spec, int hp, int maxHp)
+        {
+            if (spec == null) return null;
+
+            bool hasEnrage = spec.EnragedAtHpPercent > 0
+                             && spec.EnragedDeck != null && spec.EnragedDeck.Count > 0;
+            if (!hasEnrage || maxHp <= 0) return spec.Deck;
+
+            // 用乘法比较，避免浮点：Hp / MaxHp <= pct / 100
+            if (hp * 100 <= maxHp * spec.EnragedAtHpPercent) return spec.EnragedDeck;
+
+            return spec.Deck;
+        }
+
+        /// <summary>这一回合实际出的卡 id。取不到返回 null。</summary>
+        public static string PickCard(EnemySpec spec, CombatantState enemy, int turn)
+        {
+            List<string> deck = DeckFor(spec, enemy);
+            if (deck == null || deck.Count == 0) return null;
+
+            int index = EnemyIntentPreview.ActionIndex(turn, deck.Count);
+            if (index < 0) return null;
+
+            return deck[index];
+        }
+    }
+
     public static class EnemyIntentPreview
     {
         /// <summary>
@@ -87,12 +134,13 @@ namespace Yx3d.Logic
         {
             if (state == null || enemy == null || library == null) return EnemyIntent.None;
             if (enemy.IsDead || enemy.IsPlayer) return EnemyIntent.None;
-            if (spec == null || spec.Deck == null || spec.Deck.Count == 0) return EnemyIntent.None;
+            List<string> deck = EnemyActionPicker.DeckFor(spec, enemy);
+            if (deck == null || deck.Count == 0) return EnemyIntent.None;
 
-            int index = ActionIndex(state.Turn, spec.Deck.Count);
+            int index = ActionIndex(state.Turn, deck.Count);
             if (index < 0) return EnemyIntent.None;
 
-            string cardId = spec.Deck[index];
+            string cardId = deck[index];
             CardSpec card;
             if (!library.TryGet(cardId, out card)) return EnemyIntent.None;
 

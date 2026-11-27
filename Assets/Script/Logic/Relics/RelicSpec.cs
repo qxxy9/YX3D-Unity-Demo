@@ -43,8 +43,24 @@ namespace Yx3d.Logic
         /// </summary>
         public readonly bool IsIntrinsic;
 
+        /// <summary>
+        /// 会不会出现在**随机掉落池**里（S92）。
+        ///
+        /// 【为什么不能借用 IsIntrinsic】那个字段的语义是"角色特性、不可移除"，
+        /// 而诅咒遗物是可移除、只是**只能从某个事件买**。两者在掉落逻辑上恰好都要被排除，
+        /// 但把它们并成一个字段的代价是：以后想"允许移除某件诅咒"时，会连带影响掉落规则。
+        /// 一个理由一个字段。
+        /// </summary>
+        public readonly bool Droppable;
+
         /// <summary>开局修正。整局应用一次，纯函数。</summary>
         public IRunSetupModifier[] Setup;
+
+        /// <summary>
+        /// 效果由宿主结算，本件只负责展示（S113）。见 RelicDefinition.HostDriven。
+        /// 目前唯一的成员是夜行契约：它的时机（"踏进一个地图节点"）不在遗物槽里。
+        /// </summary>
+        public readonly bool HostDriven;
 
         /// <summary>每场战斗一次的钩子工厂。**必须是工厂** —— 理由见文件头。</summary>
         public Func<ICombatHook[]> CombatHooks;
@@ -52,7 +68,20 @@ namespace Yx3d.Logic
         /// <summary>每次伤害的钩子工厂。**必须是工厂**，同上。</summary>
         public Func<IDamageHook[]> DamageHooks;
 
-        public RelicSpec(string id, string displayName, string description, bool isIntrinsic = false)
+        /// <summary>
+        /// 玩家回合结束的钩子工厂（S92）。**必须是工厂** —— 理由同 CombatHooks：
+        /// "每回合结束失去 1 点生命"如果复用同一份实例，计数器/状态会带进下一场。
+        /// </summary>
+        public Func<ITurnEndHook[]> TurnEndHooks;
+
+        /// <summary>
+        /// 战斗结束的钩子工厂（S92）。整场只跑一次，但它能改一整局的数据
+        /// （最大生命上限），所以和上面三个时机分开放 —— 见 ICombatEndHook 的注释。
+        /// </summary>
+        public Func<ICombatEndHook[]> CombatEndHooks;
+
+        public RelicSpec(string id, string displayName, string description,
+                         bool isIntrinsic = false, bool droppable = true, bool hostDriven = false)
         {
             if (string.IsNullOrEmpty(id)) throw new ArgumentException("遗物必须有 id", "id");
             if (id.Trim().Length != id.Length)
@@ -68,12 +97,18 @@ namespace Yx3d.Logic
             DisplayName = displayName;
             Description = description ?? string.Empty;
             IsIntrinsic = isIntrinsic;
+            Droppable = droppable;
+            HostDriven = hostDriven;
         }
 
         /// <summary>这件遗物在战斗侧有没有活干（没有就是纯开局型）。</summary>
         public bool HasCombatSide
         {
-            get { return CombatHooks != null || DamageHooks != null; }
+            get
+            {
+                return CombatHooks != null || DamageHooks != null
+                       || TurnEndHooks != null || CombatEndHooks != null;
+            }
         }
 
         // ——— 工厂的三个安全取用口 ———
@@ -90,6 +125,16 @@ namespace Yx3d.Logic
             return DamageHooks != null ? DamageHooks() : EmptyDamageHooks;
         }
 
+        public ITurnEndHook[] CreateTurnEndHooks()
+        {
+            return TurnEndHooks != null ? TurnEndHooks() : EmptyTurnEndHooks;
+        }
+
+        public ICombatEndHook[] CreateCombatEndHooks()
+        {
+            return CombatEndHooks != null ? CombatEndHooks() : EmptyCombatEndHooks;
+        }
+
         public IRunSetupModifier[] SetupOrEmpty
         {
             get { return Setup ?? EmptySetup; }
@@ -97,6 +142,8 @@ namespace Yx3d.Logic
 
         private static readonly ICombatHook[] EmptyCombatHooks = new ICombatHook[0];
         private static readonly IDamageHook[] EmptyDamageHooks = new IDamageHook[0];
+        private static readonly ITurnEndHook[] EmptyTurnEndHooks = new ITurnEndHook[0];
+        private static readonly ICombatEndHook[] EmptyCombatEndHooks = new ICombatEndHook[0];
         private static readonly IRunSetupModifier[] EmptySetup = new IRunSetupModifier[0];
     }
 

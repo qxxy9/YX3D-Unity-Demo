@@ -100,7 +100,207 @@ namespace Yx3d.Orchestration
         /// </summary>
         public string PendingDiscoverPoolId { get; set; }
 
+        // ——— 手牌选牌待办（S56）———
+        //
+        // 和「发现」同一类东西：牌的结算已经一次跑完，只留下"还欠玩家一次选牌"。
+        // 区别是结果**要作用在状态上**（把选中的牌消耗掉），所以这里多存了剩余张数。
+        private HandPickSpec _pendingHandPick;
+        private int _handPickLeft;
+
+        public HandPickSpec PendingHandPick { get { return _pendingHandPick; } }
+        public int HandPickLeft { get { return _handPickLeft; } }
+        public bool HasPendingHandPick { get { return _pendingHandPick != null; } }
+
+        /// <summary>挂一次选牌待办。手牌不够时**夹到实际张数** —— 否则 Exactly 规则永远选不满、死锁。</summary>
+        private void BeginHandPick(HandPickSpec spec)
+        {
+            int available = State != null ? State.Hand.Count : 0;
+            int count = spec.Count < available ? spec.Count : available;
+
+            if (count <= 0)
+            {
+                _pendingHandPick = null;
+                _handPickLeft = 0;
+                return;
+            }
+
+            _pendingHandPick = spec;
+            _handPickLeft = count;
+        }
+
+        private void ClearHandPick()
+        {
+            _pendingHandPick = null;
+            _handPickLeft = 0;
+        }
+
+        /// <summary>选中一张手牌交给待办。ui 从意图通道来，测试可直接调。</summary>
+        public bool TryPickHandCard(int uid, out string reason)
+        {
+            reason = null;
+
+            if (!HasPendingHandPick) { reason = "现在不需要选牌"; return false; }
+            if (State == null) { reason = "没有战斗状态"; return false; }
+
+            CardInstance card = State.FindInHand(uid);
+            if (card == null) { reason = "手牌里没有 uid=" + uid; return false; }
+
+            EventSink sink = new EventSink();
+
+            if (_pendingHandPick.Outcome == HandPickOutcome.Exhaust)
+            {
+                State.ExhaustCard(card, sink);
+            }
+            else
+            {
+                // 【S64：弃置的顺序是"离手 → 触发 → 进弃牌堆"】
+                // 先离手，是因为"被弃置时抽 1 张"若在入堆后结算，会把这张牌自己抽回来
+                // （与 S57 那个"打出的抽牌卡抽到自己"完全同一个形状）。
+                // 进堆放在触发之后，于是触发期间它**不在任何牌堆里**，抽牌不会碰到它。
+                State.Hand.Remove(card);
+                _resolver.ResolveDiscardTriggers(State, card, sink);
+                State.DiscardPile.Add(card);
+            }
+
+            Absorb(sink);
+
+            _handPickLeft--;
+            if (_handPickLeft <= 0) ClearHandPick();
+
+            return true;
+        }
+
+        /// <summary>提前结束选牌。Exactly 规则在没选满时会被拒（那正是"代价"的意思）。</summary>
+        public bool TryFinishHandPick(out string reason)
+        {
+            reason = null;
+
+            if (!HasPendingHandPick) return false;
+
+            if (_pendingHandPick.Rule == HandPickRule.Exactly && _handPickLeft > 0)
+            {
+                reason = "还要选 " + _handPickLeft + " 张";
+                return false;
+            }
+
+            ClearHandPick();
+            return true;
+        }
+
         public bool HasPendingDiscover { get { return !string.IsNullOrEmpty(PendingDiscoverPoolId); } }
+
+        // ——— 从弃牌堆选牌（S65）———
+        //
+        // 【为什么和"从手牌选牌"分成两套状态】来源和去向都不同：
+        // 手牌选取是"付代价"（消耗/弃置），弃牌堆选取是"用资源"（放回牌堆顶）。
+        // 合成一个"Picking"状态的话，UI 每次都要问"现在这一摊是哪一种"，
+        // 而那正是最容易漏判的地方（手牌遮罩、按钮、结束回合各自都要判一次）。
+        private int _discardPickLeft;
+
+        /// <summary>
+        /// 这次打捞**不能选**的那张牌（S65 修）：刚打出的「打捞」自己。
+        /// -1 = 没有排除项。
+        /// </summary>
+        private int _discardPickExcludeUid = -1;
+
+        public bool HasPendingDiscardPick { get { return _discardPickLeft > 0; } }
+        public int DiscardPickLeft { get { return _discardPickLeft; } }
+
+        /// <summary>待办期间不可选的那张牌的 uid（表现层要用它过滤候选）。-1 = 无。</summary>
+        public int DiscardPickExcludeUid
+        {
+            get { return _discardPickLeft > 0 ? _discardPickExcludeUid : -1; }
+        }
+
+        /// <summary>
+        /// 挂一次"从弃牌堆选 N 张"的待办。
+        ///
+        /// 【excludeUid 存在的理由 —— 这是一个真的时序问题】
+        /// 牌打出的顺序是"离手 → 结算效果 → 归位（进弃牌堆）"，而待办是在归位之后才挂的。
+        /// 于是「打捞」自己**此刻已经在弃牌堆里**，会出现在候选列表里：
+        ///   · 观感上像时间旅行（"这张牌怎么已经在那儿了"）；
+        ///   · 规则上给了它一条自循环：选自己 → 下次抽到 → 再打 → 再选自己，
+        ///     1 费换一次"过一张牌"，虽然不强，但那是**时序副产物**而不是设计。
+        /// 所以把它排除掉，并且**可用张数也要减掉它** —— 否则弃牌堆里只有它时会挂一个
+        /// 永远选不满的待办（出牌和结束回合都被它挡着，玩家卡死）。
+        /// </summary>
+        private void BeginDiscardPick(int count, int excludeUid)
+        {
+            _discardPickExcludeUid = excludeUid;
+
+            int available = State != null ? State.DiscardPile.Count : 0;
+            if (excludeUid >= 0 && HasInDiscard(excludeUid)) available--;
+
+            int n = count < available ? count : available;
+            _discardPickLeft = n > 0 ? n : 0;
+
+            if (_discardPickLeft == 0) _discardPickExcludeUid = -1;
+        }
+
+        private bool HasInDiscard(int uid)
+        {
+            if (State == null) return false;
+            for (int i = 0; i < State.DiscardPile.Count; i++)
+            {
+                if (State.DiscardPile[i].Uid == uid) return true;
+            }
+            return false;
+        }
+
+        private void ClearDiscardPick()
+        {
+            _discardPickLeft = 0;
+            _discardPickExcludeUid = -1;
+        }
+
+        /// <summary>选一张弃牌堆里的牌，放到抽牌堆顶。</summary>
+        public bool TryPickDiscardCard(int uid, out string reason)
+        {
+            reason = null;
+
+            if (!HasPendingDiscardPick) { reason = "现在不需要从弃牌堆选牌"; return false; }
+            if (State == null) { reason = "没有战斗状态"; return false; }
+
+            CardInstance card = null;
+            for (int i = 0; i < State.DiscardPile.Count; i++)
+            {
+                if (State.DiscardPile[i].Uid == uid) { card = State.DiscardPile[i]; break; }
+            }
+
+            if (card == null) { reason = "弃牌堆里没有 uid=" + uid; return false; }
+
+            // 刚打出的那张牌不在候选里（见 BeginDiscardPick 的说明）。
+            if (uid == _discardPickExcludeUid)
+            {
+                reason = "刚打出的这张牌不在候选里";
+                return false;
+            }
+
+            State.PutOnTopOfDrawPile(card);
+
+            _discardPickLeft--;
+            if (_discardPickLeft <= 0) ClearDiscardPick();
+
+            return true;
+        }
+
+        // ——— 最近一次"操作被拒"（S57）———
+        //
+        // 【为什么需要】卡牌变灰、或点了没反应时，界面上原来没有任何解释 ——
+        // 玩家只能说"用不了"，我们（和用户自己）都无从判断是哪条规则拦下的。
+        // 这里只记原因和一个自增序号：表现层看到序号变了就显示 2 秒。
+        //
+        // 【为什么不用时间戳】这一层是纯 C#（零 UnityEngine），拿不到 Time.time。
+        // 用序号让表现层自己决定显示多久，逻辑层不必知道"秒"是什么。
+        public string LastReject { get; private set; }
+        public int RejectSeq { get; private set; }
+
+        public void NoteReject(string reason)
+        {
+            if (string.IsNullOrEmpty(reason)) return;
+            LastReject = reason;
+            RejectSeq++;
+        }
 
         public void Attach(CombatState state)
         {
@@ -108,6 +308,8 @@ namespace Yx3d.Orchestration
             _events.Clear();
             _readIndex = 0;
             PendingDiscoverPoolId = null;
+            ClearHandPick();
+            ClearDiscardPick();
         }
 
         // ————————————————————————————————————————————————
@@ -218,6 +420,20 @@ namespace Yx3d.Orchestration
                 return false;
             }
 
+            // 选牌待办没完成时同样不许出牌：那会让"还欠几张"与手牌内容交错，
+            // 玩家容易选到刚打出的牌的替代品，规则也变得说不清。
+            if (HasPendingHandPick)
+            {
+                reason = "还要选 " + _handPickLeft + " 张手牌";
+                return false;
+            }
+
+            if (HasPendingDiscardPick)
+            {
+                reason = "还要从弃牌堆选 " + _discardPickLeft + " 张";
+                return false;
+            }
+
             CardInstance card = State != null ? State.FindInHand(cardUid) : null;
             if (card == null)
             {
@@ -236,6 +452,21 @@ namespace Yx3d.Orchestration
             if (!string.IsNullOrEmpty(spec.DiscoverPoolId))
             {
                 PendingDiscoverPoolId = spec.DiscoverPoolId;
+            }
+
+            // 「从手牌选 N 张」：牌的结算（含抽牌）已经跑完，这里只挂一个待办。
+            // 顺序很重要 —— 抽牌写在 Effects 里，所以手牌已经变多了，选牌时能选到新抽的牌。
+            if (spec.PickFromHand != null)
+            {
+                BeginHandPick(spec.PickFromHand);
+            }
+
+            // 「从弃牌堆选 N 张放回牌堆顶」（S65）：同样在结算之后挂待办 ——
+            // 这张牌此刻**已经进弃牌堆**了（ResolvePlayCard 的最后一步），
+            // 所以必须显式把它排除掉，否则它会出现在候选里（见 BeginDiscardPick）。
+            if (spec.PickFromDiscardCount > 0)
+            {
+                BeginDiscardPick(spec.PickFromDiscardCount, cardUid);
             }
 
             // 出牌是玩家唯一能造成伤害的入口 —— 打完立刻重算胜负。

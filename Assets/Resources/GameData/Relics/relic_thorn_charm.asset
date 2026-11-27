@@ -14,11 +14,13 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   Id: relic_thorn_charm
   DisplayName: "\u8346\u68D8\u62A4\u7B26"
-  Description: "\u53D7\u5230\u653B\u51FB\u540E\uFF0C\u5BF9\u653B\u51FB\u8005\u9020\u6210
-    3 \u70B9\u4F24\u5BB3"
+  Description: "\u6218\u6597\u5F00\u59CB\u65F6\u83B7\u5F97 3 \u5C42\u8346\u68D8\uFF1A\u53D7\u5230\u653B\u51FB\u65F6\u53CD\u51FB
+    3 \u70B9"
   IsIntrinsic: 0
+  Droppable: 1
+  HostDriven: 0
   Stats: []
   Hooks:
-  - Kind: 3
+  - Kind: 4
     Magnitude: 3
   Icon: {fileID: 0}

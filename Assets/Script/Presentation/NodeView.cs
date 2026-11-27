@@ -39,6 +39,9 @@ using UnityEngine.Rendering;
 
 public class NodeView : MonoBehaviour
 {
+    /// <summary>火堆那盏长明光在层级里的名字。夜总会（NightModeDirector）靠它把自己人排除在压暗之外。</summary>
+    public const string GlowObjectName = "Glow";
+
     // ————————————————————————————————————————————————
     //  时间轴（全是"秒"与"米"，没有一个值跟场地尺寸有关）
     // ————————————————————————————————————————————————
@@ -63,13 +66,48 @@ public class NodeView : MonoBehaviour
     //  状态
     // ————————————————————————————————————————————————
 
-    private Transform _sign;
-    private Renderer _signRenderer;
-    private Transform _shadow;
-    private Renderer _shadowRenderer;
+    // ——— 外观引用：预制体里挂好就复用，为空则运行时自建（与 EnemyView 同一套约定）———
+    [SerializeField] private Transform _sign;
+    [SerializeField] private Renderer _signRenderer;
+    [SerializeField] private Transform _shadow;
+    [SerializeField] private Renderer _shadowRenderer;
+
+    /// <summary>这个实例是否来自预制体（宿主 Instantiate 后设置）。缺插槽时要报错而不是静默重建。</summary>
+    private bool _fromPrefab;
 
     private MaterialPropertyBlock _mpb;
     private Sprite _art;
+
+    /// <summary>
+    /// 未揭晓时顶替的中性碑图（C 层）。null = 不做遮蔽，永远显示真实图标。
+    ///
+    /// 【为什么是"顶替"而不是"盖一层黑"】盖黑之后远处只剩一团暗块，
+    /// 玩家分不清"那里有东西只是没看清"和"那里什么都没有"。
+    /// 换成一块明确写着"有信息但未揭晓"的碑，走廊才仍然可读。
+    /// </summary>
+    private Sprite _unknownArt;
+
+    /// <summary>当前是否已揭晓（显示真实图标）。</summary>
+    private bool _revealed = true;
+
+    /// <summary>刚揭晓时的一次轻微放大，用来盖住"换图"那一帧。</summary>
+    private float _skinPop;
+
+    /// <summary>
+    /// 撞墙时的抖动幅度（米）。0 = 不抖。
+    ///
+    /// 【为什么是"被撞的那块碑自己抖"而不是整个屏幕晃】
+    /// 屏幕晃会让人以为受了伤（战斗里那是掉血的信号）；碑抖只表达一件事：
+    /// 这块东西挡住了你。它同时也是"这是个实体"的确认 —— 玩家不会以为撞进了空气墙。
+    /// </summary>
+    private float _shake;
+
+    /// <summary>揭晓演出的进度：&lt;0 = 没在播，0..1 = 正在播。</summary>
+    private float _revealPlay = -1f;
+
+    /// <summary>揭晓演出的时长（秒）。压扁 → 换图 → 弹出，总时长就是它。</summary>
+    public const float RevealSeconds = 0.42f;
+
     private float _aspect = 1f;
     private float _height = 1.0f;
     private float _groundY;
@@ -92,6 +130,20 @@ public class NodeView : MonoBehaviour
 
     /// <summary>收起的实际进度（0~1），用来做淡出而不是硬切。</summary>
     private float _visibility = 1f;
+
+    /// <summary>
+    /// 黑夜模式的距离可见度（0~1）。与 _visibility 分开存：
+    /// 一个管"战斗中收起来"，一个管"太远了看不清"，两条来源不同，
+    /// 合成到 alpha 上就行，但**不能共用一个字段** —— 战斗结束时
+    /// SetVisible(true) 会把夜间淡出一起清掉，远排节点就突然全亮回来了。
+    /// </summary>
+    private float _nightAlpha = 1f;
+
+    /// <summary>夜色对立牌颜色的压暗系数（1 = 不压，0 = 纯黑）。</summary>
+    private float _nightTint = 1f;
+
+    /// <summary>火堆的长明光。只有休息处节点会有，其余为 null。</summary>
+    private Light _glow;
 
     /// <summary>正在播"被消耗"的消失动作。</summary>
     public bool IsConsuming { get { return _consuming; } }
@@ -132,8 +184,43 @@ public class NodeView : MonoBehaviour
     //  结构
     // ————————————————————————————————————————————————
 
+    /// <summary>由宿主在"用预制体实例化"之后调用。</summary>
+    public void MarkFromPrefab() { _fromPrefab = true; }
+
+#if UNITY_EDITOR
+    /// <summary>
+    /// 仅编辑器：把一份干净的外观骨架搭出来供保存成预制体。
+    /// 不调用 Initialize（那需要真实美术与位置），只建结构。
+    /// </summary>
+    public void EditorBuildSkeleton()
+    {
+        if (_mpb == null) _mpb = new MaterialPropertyBlock();
+        BuildShadow(transform);
+        BuildSign(transform);
+    }
+#endif
+
+    private void ValidateSkin(string slot, bool present)
+    {
+        if (present || !_fromPrefab) return;
+
+        Debug.LogError("[NodeView] 预制体缺插槽「" + slot + "」：" + name +
+                       "。检查 Assets/Resources/Nodes/NodeMarker.prefab 的引用是否还在" +
+                       "（删了子物体就会这样）。本次已用代码兜底重建，但美术改动等于没生效。", this);
+    }
+
     private void BuildSign(Transform parent)
     {
+        // 预制体里已经有立牌 → 复用
+        if (_sign != null)
+        {
+            if (_signRenderer == null) _signRenderer = _sign.GetComponent<Renderer>();
+            // 预制体里的 Quad 是空的（网格/材质运行时生成）→ 补上，否则整个立牌看不见
+            QuadVisualKit.Ensure(_sign.gameObject, SignQuad(), MaterialFor(_art));
+            return;
+        }
+        ValidateSkin("Sign", false);
+
         GameObject go = new GameObject("Sign");
         go.transform.SetParent(parent, false);
 
@@ -152,6 +239,14 @@ public class NodeView : MonoBehaviour
 
     private void BuildShadow(Transform parent)
     {
+        if (_shadow != null)
+        {
+            if (_shadowRenderer == null) _shadowRenderer = _shadow.GetComponent<Renderer>();
+            QuadVisualKit.Ensure(_shadow.gameObject, CenterQuad(), ShadowMaterial());
+            return;
+        }
+        ValidateSkin("Shadow", false);
+
         GameObject go = new GameObject("Shadow");
         go.transform.SetParent(parent, false);
         go.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);   // 躺平，法线朝上
@@ -186,6 +281,26 @@ public class NodeView : MonoBehaviour
 
         _elapsed += Time.deltaTime;
 
+        // 揭晓时的那一下轻微放大，0.15 秒回落到 1 倍。
+        if (_skinPop > 0f) _skinPop = Mathf.MoveTowards(_skinPop, 0f, Time.deltaTime * 1.1f);
+
+        // 撞墙抖动：0.14 秒左右衰减完，够短，不会让玩家以为它在动。
+        if (_shake > 0f) _shake = Mathf.MoveTowards(_shake, 0f, Time.deltaTime * 0.9f);
+
+        // 揭晓演出：35% 处换图，100% 收尾。
+        if (_revealPlay >= 0f)
+        {
+            _revealPlay += Time.deltaTime / RevealSeconds;
+
+            if (!_revealed && _revealPlay >= 0.35f)
+            {
+                SetRevealed(true);
+                _skinPop = 0f;      // 演出自己负责缩放，不要再叠加"揭晓脉冲"
+            }
+
+            if (_revealPlay >= 1f) _revealPlay = -1f;
+        }
+
         float visibilityTarget = _mapVisible ? 1f : 0f;
         if (!Mathf.Approximately(_visibility, visibilityTarget))
         {
@@ -213,7 +328,7 @@ public class NodeView : MonoBehaviour
         if (!_built) return;
 
         float spawnT = SpawnDuration > 0f ? Mathf.Clamp01(_elapsed / SpawnDuration) : 1f;
-        float spawnScale = EnemyBillboardMath.SpawnScale(spawnT, SpawnFromScale);
+        float spawnScale = EnemyBillboardMath.SpawnScale(spawnT, SpawnFromScale) * (1f + _skinPop);
         float spawnRise = EnemyBillboardMath.SpawnRise(spawnT, SpawnRiseHeight);
 
         float bob = _bobbing
@@ -223,6 +338,23 @@ public class NodeView : MonoBehaviour
         float pop = 1f;
         float alpha = 1f;
         float consumeRise = 0f;
+
+        // ——— 揭晓演出（S112）———
+        // 前 35% 压到 0.82 倍（蓄力），换图发生在这一瞬；之后从 1.14 弹回 1。
+        // 闪白走 shader 的 _Flash —— 和战斗受击闪白是同一个参数，玩家不用重新学一遍。
+        float revealFlash = 0f;
+        if (_revealPlay >= 0f)
+        {
+            float rt = Mathf.Clamp01(_revealPlay);
+
+            pop *= rt < 0.35f
+                ? Mathf.Lerp(1f, 0.82f, rt / 0.35f)
+                : Mathf.Lerp(1.14f, 1f, (rt - 0.35f) / 0.65f);
+
+            revealFlash = rt < 0.35f
+                ? Mathf.Lerp(0f, 1f, rt / 0.35f)
+                : Mathf.Lerp(1f, 0f, (rt - 0.35f) / 0.35f);
+        }
 
         if (_consuming)
         {
@@ -239,9 +371,13 @@ public class NodeView : MonoBehaviour
         // 战斗中收起（见 SetVisible）。乘在 alpha 上而不是硬删 —— 硬切会在模式切换那一帧"闪一下"。
         alpha *= _visibility;
 
+        // 黑夜的距离淡出。与"收起"相乘而不是取最小值：两者同时发生时该更淡。
+        alpha *= _nightAlpha;
+
         // 完全收起时连渲染器一起关掉：省掉透明物体的排序与合批开销。
-        // 0.001 而不是 0 是因为 _visibility 是浮点插值，可能停在 1e-8 这种值上。
-        bool shouldRender = _visibility > 0.001f;
+        // 0.001 而不是 0 是因为 _visibility / _nightAlpha 都是浮点插值，可能停在 1e-8 这种值上。
+        // 夜间的"远到看不见"与战斗收起走同一条路 —— 它们都该停止渲染，而不只是 alpha = 0。
+        bool shouldRender = _visibility * _nightAlpha > 0.001f;
         if (_signRenderer != null && _signRenderer.enabled != shouldRender) _signRenderer.enabled = shouldRender;
         if (_shadowRenderer != null && _shadowRenderer.enabled != shouldRender) _shadowRenderer.enabled = shouldRender;
 
@@ -255,7 +391,10 @@ public class NodeView : MonoBehaviour
         if (_sign != null)
         {
             _sign.localScale = new Vector3(w, h, 1f);
-            _sign.localPosition = new Vector3(0f, spawnRise + bob + consumeRise, 0f);
+
+            // 撞墙抖动只推 X：这张图是固定在 XZ 平面上的立牌，横向晃最像"被撞了一下"。
+            float shakeX = _shake > 0f ? Mathf.Sin(Time.time * 70f) * _shake : 0f;
+            _sign.localPosition = new Vector3(shakeX, spawnRise + bob + consumeRise, 0f);
         }
 
         // 根物体的 y 始终是"脚底"（= 地面的 y），一个字都不动 —— 见文件头
@@ -268,12 +407,14 @@ public class NodeView : MonoBehaviour
 
         if (_signRenderer != null)
         {
+            // 先在 RGB 上乘夜色系数，再单独写 alpha：_baseColor 可能已经被
+            // 兜底剪影染过色（红叉 / 金店），直接覆盖会把那条语义抹掉。
             Color tint = _baseColor;
-            tint = new Color(tint.r, tint.g, tint.b, alpha);
+            tint = new Color(tint.r * _nightTint, tint.g * _nightTint, tint.b * _nightTint, alpha);
 
             _mpb.Clear();
             _mpb.SetColor("_BaseColor", tint);
-            _mpb.SetFloat("_Flash", 0f);
+            _mpb.SetFloat("_Flash", revealFlash);
             _signRenderer.SetPropertyBlock(_mpb);
         }
 
@@ -283,7 +424,7 @@ public class NodeView : MonoBehaviour
             _shadow.localScale = new Vector3(baseW * 1.10f, baseW * 0.30f, 1f);
 
             Color sc = ShadowColor;
-            sc.a *= spawnT;
+            sc.a *= spawnT * _visibility * _nightAlpha;
             _mpb.Clear();
             _mpb.SetColor("_BaseColor", sc);
             _mpb.SetFloat("_Flash", 0f);
@@ -340,6 +481,140 @@ public class NodeView : MonoBehaviour
             _visibility = value ? 1f : 0f;
             ApplyVisual();
         }
+    }
+
+    /// <summary>
+    /// 黑夜模式：按距离给的可见度（0~1）。
+    ///
+    /// 【为什么要一个阈值再 ApplyVisual】
+    /// 每帧都在算距离，而距离每帧只变一点点；不设阈值的话，27 块立牌每帧都重算一遍
+    /// 材质属性块（每块一次 SetPropertyBlock），纯属浪费。0.004 是"人眼看不出、
+    /// 但 1 秒内一定能攒够"的档位。
+    /// </summary>
+    public void SetNightAlpha(float value)
+    {
+        float v = NightModeMath.Clamp01(value);
+        if (Mathf.Abs(v - _nightAlpha) < 0.004f) return;
+        _nightAlpha = v;
+        ApplyVisual();
+    }
+
+    /// <summary>黑夜模式：颜色压暗系数（1 = 不压，0 = 纯黑）。火堆 / boss 传 1。</summary>
+    public void SetNightTint(float factor)
+    {
+        float v = Mathf.Clamp01(factor);
+        if (Mathf.Abs(v - _nightTint) < 0.004f) return;
+        _nightTint = v;
+        ApplyVisual();
+    }
+
+    /// <summary>
+    /// 加一盏长明点光（火堆用）。
+    ///
+    /// 【为什么火堆要真的有光，而不只是"不压暗"】
+    /// 在一条全黑的走廊里，"一块没变暗的贴图"读起来只是"这块图忘了压"。
+    /// 而一圈照在墙上的暖光才是"这里有火" —— 玩家会本能地朝光走，
+    /// 这正是黑夜模式想让火堆承担的角色（用户原话：只能看到火堆和 boss）。
+    /// </summary>
+    public void SetGlow(Color color, float range, float intensity)
+    {
+        if (_glow == null)
+        {
+            GameObject go = new GameObject(GlowObjectName);
+            go.transform.SetParent(transform, false);
+            // 放在立牌中上部：光从火堆身上发出来，而不是从脚底的地板下。
+            go.transform.localPosition = new Vector3(0f, _height * 0.55f, 0.12f);
+
+            _glow = go.AddComponent<Light>();
+            _glow.type = LightType.Point;
+            _glow.shadows = LightShadows.None;     // 一盏影子灯在走廊里会把性能吃掉一截
+            _glow.renderMode = LightRenderMode.ForcePixel;
+        }
+
+        _glow.color = color;
+        _glow.range = range;
+        _glow.intensity = intensity;
+    }
+
+    /// <summary>
+    /// 指定"未揭晓"时用的碑图。传 null 等于关闭遮蔽。
+    /// 可以在 Initialize 之后调；会立刻重算一次外观。
+    /// </summary>
+    public void SetUnknownArt(Sprite art)
+    {
+        if (ReferenceEquals(_unknownArt, art)) return;
+        _unknownArt = art;
+        ApplySkin();
+    }
+
+    /// <summary>
+    /// 揭晓 / 收回真实图标。
+    ///
+    /// 【为什么不是瞬间静默切换】玩家在 7 米处正盯着它，换图那一帧毫无过渡会像闪屏。
+    /// 这里给一次 1.16 倍的轻微放大（_skinPop）再回落 —— 读起来是"它忽然清楚了"，
+    /// 而不是"有张图被换掉了"。
+    /// </summary>
+    public void SetRevealed(bool value)
+    {
+        if (_revealed == value) return;
+
+        // 演过一次就不再变回碑：那一刻玩家已经看清它是什么了。
+        if (!value && _revealLocked) return;
+
+        _revealed = value;
+        ApplySkin();
+        _skinPop = 0.16f;
+    }
+
+    /// <summary>
+    /// 把"现在该用哪张图"落到渲染器上。
+    ///
+    /// 【为什么只换 material，不重建网格】贴图是 material 的 _BaseMap，
+    /// 两张图都是 512²（宽高比 1），所以换图不需要动 quad 尺寸。
+    /// 将来若有非正方形的碑图，这里要连带重算 _aspect —— 那会让立牌宽度突变一帧。
+    /// </summary>
+    /// <summary>被玩家撞了一下。只给"挡路的碑"用 —— 普通节点没有碰撞体，撞不到。</summary>
+    public void Shake()
+    {
+        _shake = 0.10f;
+    }
+
+    /// <summary>当前是否显示真实图标（而不是未知碑）。</summary>
+    public bool IsRevealed { get { return _revealed; } }
+
+    /// <summary>
+    /// 演过一次就锁成"已揭晓"。否则 ApplyNightToNodes 每帧都会按"夜里→碑"把它设回碑，
+    /// 演出刚换上的图下一帧就没了。
+    /// </summary>
+    private bool _revealLocked;
+
+    /// <summary>
+    /// 揭晓演出（S112）：压扁蓄力 → 换图 + 闪白 → 弹出。
+    ///
+    /// 【为什么不是"碑碎成两半"】碎片需要额外的 quad、粒子或网格切割，
+    /// 而线索只有一个：玩家要在一瞬间读出"这块碑其实是个敌人/事件"。
+    /// 缩放 + 闪白（shader 里的 _Flash 本来就有，受击闪白用的同一个）已经足够，
+    /// 而且和战斗里的受击闪是同一套语汇 —— 玩家不需要重新学习。
+    ///
+    /// 【为什么换图放在 35% 处】前 35% 压到 0.82 倍是蓄力，换图那一帧正好在最短处，
+    /// 视觉上"图是在缩小的瞬间被换掉的"，比在最大处换更不显眼。
+    /// </summary>
+    public void PlayReveal()
+    {
+        if (_revealPlay >= 0f) return;
+        _revealPlay = 0f;
+        _revealLocked = true;
+    }
+
+    private void ApplySkin()
+    {
+        if (!_built) return;
+
+        Sprite use = (_revealed || _unknownArt == null) ? _art : _unknownArt;
+        _aspect = EnemyArtLibrary.AspectOf(use);
+
+        if (_signRenderer != null) _signRenderer.sharedMaterial = MaterialFor(use);
+        ApplyVisual();
     }
 
     /// <summary>

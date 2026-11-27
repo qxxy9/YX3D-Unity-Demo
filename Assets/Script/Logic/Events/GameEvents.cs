@@ -82,6 +82,19 @@ namespace Yx3d.Logic
         }
     }
 
+    /// <summary>弃牌堆被洗回抽牌堆（S65）。Count = 洗了几张。</summary>
+    public readonly struct CardsReshuffledEvent : IGameEvent
+    {
+        public readonly string OwnerId;
+        public readonly int Count;
+
+        public CardsReshuffledEvent(string ownerId, int count)
+        {
+            OwnerId = ownerId;
+            Count = count;
+        }
+    }
+
     public readonly struct DamageDealtEvent : IGameEvent
     {
         public readonly string SourceId;
@@ -108,6 +121,52 @@ namespace Yx3d.Logic
         public BlockGainedEvent(string targetId, int amount)
         {
             TargetId = targetId;
+            Amount = amount;
+        }
+    }
+
+    /// <summary>
+    /// 一张牌本场离场（能力牌或"消耗"牌）。
+    /// 表现层可以据此播"牌烧掉"的效果；现在没人监听，但事件先在，接动画时不用改逻辑层。
+    /// </summary>
+    public readonly struct CardExhaustedEvent : IGameEvent
+    {
+        public readonly string PlayerId;
+        public readonly string CardDefId;
+        public readonly int Uid;
+
+        public CardExhaustedEvent(string playerId, string cardDefId, int uid)
+        {
+            PlayerId = playerId;
+            CardDefId = cardDefId;
+            Uid = uid;
+        }
+    }
+
+    /// <summary>护甲被清空（破甲）。Amount = 被清掉的量，用于界面上"溅掉"的数字。</summary>
+    public readonly struct BlockLostEvent : IGameEvent
+    {
+        public readonly string TargetId;
+        public readonly int Amount;
+
+        public BlockLostEvent(string targetId, int amount)
+        {
+            TargetId = targetId;
+            Amount = amount;
+        }
+    }
+
+    /// <summary>一个负面状态被净化掉。Amount = 清掉的层数。</summary>
+    public readonly struct StatusCleansedEvent : IGameEvent
+    {
+        public readonly string TargetId;
+        public readonly StatusKind Status;
+        public readonly int Amount;
+
+        public StatusCleansedEvent(string targetId, StatusKind status, int amount)
+        {
+            TargetId = targetId;
+            Status = status;
             Amount = amount;
         }
     }

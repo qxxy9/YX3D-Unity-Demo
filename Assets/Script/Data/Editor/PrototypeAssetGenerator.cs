@@ -56,6 +56,14 @@ namespace Yx3d.EditorTools
             List<CardPoolDef> poolDefs = GeneratePools();
             List<RelicDef> relics = GenerateRelics();
 
+            // 【★ 必须先落盘，再把这些对象写进"目录资产"】
+            // 2026-11-20 实测：同一次调用里 `CreateAsset` 出来的对象还不算"已导入的资产"，
+            // 把它们塞进 EnemyCatalog 会**全部丢引用** —— 目录序列化成 `Enemies: []`，
+            // 运行时"敌人种类 0 种"，进战斗一片空地，而生成日志照旧写"18 种敌人"。
+            // 再跑一次就正常（那时资产已经在磁盘上）—— 这种"第一次坏、第二次好"的行为
+            // 是最难查的一类，所以把顺序钉死在这里。
+            AssetDatabase.SaveAssets();
+
             GenerateCardLibrary(cards);
             GenerateEventNodeCatalog(events);
             GenerateEnemyCatalog(enemies);
@@ -134,6 +142,7 @@ namespace Yx3d.EditorTools
             def.Target = spec.Target;
             def.UpgradedIntoId = spec.UpgradedIntoId;
             def.DiscoverPoolId = spec.DiscoverPoolId;
+            def.Note = spec.Note ?? string.Empty;
 
             def.Effects = new List<EffectDef>();
             for (int i = 0; i < spec.Effects.Count; i++)
@@ -144,6 +153,7 @@ namespace Yx3d.EditorTools
                 d.Magnitude = e.Magnitude;
                 d.Status = e.Status;
                 d.HasStatus = e.HasStatus;
+                d.Payload = e.Payload ?? string.Empty;
                 def.Effects.Add(d);
             }
         }
@@ -298,7 +308,25 @@ namespace Yx3d.EditorTools
                 AssetDatabase.CreateAsset(asset, path);
             }
 
-            asset.Enemies = new List<EnemyDef>(enemies);
+            // 逐个按路径取回"磁盘上的那一份"，而不是塞进刚 new 出来的内存对象：
+            // 见 Generate() 里那段落盘说明。取不到的（理论上不该有）就地报警，不静默。
+            asset.Enemies = new List<EnemyDef>(enemies.Count);
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                string enemyPath = AssetDatabase.GetAssetPath(enemies[i]);
+                EnemyDef onDisk = string.IsNullOrEmpty(enemyPath)
+                    ? null
+                    : AssetDatabase.LoadAssetAtPath<EnemyDef>(enemyPath);
+
+                if (onDisk == null)
+                {
+                    Debug.LogError("[PrototypeAssetGenerator] 敌人资产没落盘：" + enemies[i].Id);
+                    continue;
+                }
+
+                asset.Enemies.Add(onDisk);
+            }
+
             EditorUtility.SetDirty(asset);
         }
 
@@ -400,6 +428,8 @@ namespace Yx3d.EditorTools
             def.DisplayName = codeDef.DisplayName;
             def.Description = codeDef.Description;
             def.IsIntrinsic = codeDef.IsIntrinsic;
+            def.Droppable = codeDef.Droppable;
+            def.HostDriven = codeDef.HostDriven;
 
             // 逐条 new 一份，而不是把 codeDef 里的对象直接塞进资产：
             // 共享同一批对象时，Unity 会把它们当成同一次序列化里的内联数据，

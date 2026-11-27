@@ -26,7 +26,6 @@ public class PlayerMotor
     private float _turnSpeed;
 
     private Vector3 _planarVelocity;      // 本帧水平速度，由状态登记
-    private bool _registered;             // 本帧是否有人登记过速度
     private float _verticalVelocity;      // 重力累积，跨帧保留
 
     private Quaternion _facing;           // 本帧要转到的朝向，由状态登记
@@ -51,7 +50,6 @@ public class PlayerMotor
     public void BeginFrame()
     {
         _planarVelocity = Vector3.zero;
-        _registered = false;
         _facingRegistered = false;
     }
 
@@ -62,7 +60,6 @@ public class PlayerMotor
     public void SetMoveVelocity(Vector3 planar)
     {
         _planarVelocity = planar;
-        _registered = true;
     }
 
     /// <summary>

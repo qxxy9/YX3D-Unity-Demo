@@ -74,7 +74,9 @@ namespace Yx3d.Orchestration
                 return;
             }
 
-            _flow.Choice.BeginEvent(spec, mapNodeId, _flow.Library, _flow.Pools, _flow.Run.Rng);
+            // 传入当前金币：付不起的选项在这一步就不会被摆上桌（S72）。
+            _flow.Choice.BeginEvent(spec, mapNodeId, _flow.Library, _flow.Pools, _flow.Run.Rng,
+                                    _flow.Run != null ? _flow.Run.Gold : -1);
             FinishOffer();
         }
 

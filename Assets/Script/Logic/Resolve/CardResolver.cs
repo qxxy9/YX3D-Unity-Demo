@@ -51,6 +51,40 @@ namespace Yx3d.Logic
                 }
             }
 
+            // 【★ S63：付不起代价就不能打】
+            //
+            // 「必须弃 N 张」如果只靠 BeginHandPick 的"夹到实际张数"兜底，会退化成：
+            // 手牌只有 1 张时选 1 张、空手时**什么都不用弃** —— 而「拆解」正好是
+            // "1 费换 2 能量"，空手时那就是净赚 1 点能量、零代价，比所有引擎牌都强。
+            // 所以这里把代价变成真正的门槛：**手牌（去掉这张牌本身）不够就拒绝**。
+            //
+            // 注意用的是 Hand.Count - 1：CanPlay 发生在打出之前，这张牌还在手上，
+            // 而结算时它已经被移出手牌（见 ResolvePlayCard 的 S57 顺序）。
+            //
+            // 【S64b：把"这张牌自己会抽多少"算进去】否则「回响」（抽 3、必弃 2）
+            // 会在手牌只有 2 张时打不出来 —— 而它打出后抽 3 张，明明付得起。
+            // 判据变成"打完之后手上的牌够不够"：`现有 - 1 + 自己抽的`。
+            // 「拆解+」（抽 1、必弃 2）仍然会被正确拒绝（1 < 2）。
+            if (spec.PickFromHand != null
+                && spec.PickFromHand.Rule == HandPickRule.Exactly)
+            {
+                int drawBySelf = 0;
+                if (spec.Effects != null)
+                {
+                    for (int i = 0; i < spec.Effects.Count; i++)
+                    {
+                        if (spec.Effects[i].Kind == EffectKind.Draw)
+                            drawBySelf += spec.Effects[i].Magnitude;
+                    }
+                }
+
+                if (st.Hand.Count - 1 + drawBySelf < spec.PickFromHand.Count)
+                {
+                    reason = "手牌不够：这张牌要求弃掉 " + spec.PickFromHand.Count + " 张";
+                    return false;
+                }
+            }
+
             return true;
         }
 
@@ -74,9 +108,27 @@ namespace Yx3d.Logic
             sink.Emit(new CardPlayedEvent(st.Player.Id, spec.Id, card.Uid, cost,
                 target != null ? target.Id : null));
 
-            st.MoveToDiscard(card);
+            // 【★ S57 修：先离手，再结算，最后才定去向】
+            //
+            // 原来是"离手 + 进弃牌堆"一步做完，再结算效果。于是抽牌类卡会**把自己抽回来**：
+            //   打出「抢攻」→ 它先进弃牌堆 → Draw 1 → 从弃牌堆把它自己抽回手上。
+            //   牌库空时表现为"打出去又回到手上"（玩家：这张牌用不了），
+            //   而它同时给了 1 点能量 —— 0 费还能反复刷，等于无限能量。
+            //
+            // 现在卡片在结算期间**不在任何牌堆里**，抽牌就抽不到它；结算完才归位。
+            // 这也更贴近实体牌的手感：牌离手的那一刻就不在牌堆里了。
+            st.Hand.Remove(card);
 
             ExecuteEffects(st, spec, st.Player, target, card, sink);
+
+            // 【去向：弃牌堆 还是 本场离场】
+            // 能力牌与"消耗"牌打出后必须离场，否则会被洗回来重复打出：
+            //   · 锋锐（力量 +2）洗回来 = 每两回合白拿 2 点力量，能力牌变成永动机
+            //   · 一张标了消耗的强牌能反复用，那"消耗"这个代价等于不存在
+            if (spec.Type == CardType.Power || spec.Exhaust)
+                st.ExhaustCard(card, sink);
+            else
+                st.MoveToDiscard(card);
 
             st.CheckDeaths(sink);   // 结算完统一认死人，避免"血条掉了但不报死亡"
 
@@ -92,6 +144,32 @@ namespace Yx3d.Logic
             sink.Emit(new CardPlayedEvent(enemy.Id, card.Id, 0, 0, player.Id));
 
             ExecuteEffectsToSink(sink, enemy, player, card, null);
+        }
+
+        /// <summary>
+        /// 「这张牌被弃置时」触发的效果（S64）。
+        ///
+        /// 【调用方必须先把它移出手牌】否则"被弃置时抽 1 张"会把**它自己**抽回来 ——
+        /// 这与 S57 修掉的"打出的抽牌卡把自己抽回来"是同一个形状。
+        /// 所以约定是：离手 → 触发 → 再进弃牌堆。
+        ///
+        /// 【为什么这里不判"是不是玩家"】弃置只发生在玩家手牌上（敌人没有手牌），
+        /// 加一个永远不会分支的判断只会让读者以为敌人也可能触发。
+        /// </summary>
+        public void ResolveDiscardTriggers(CombatState st, CardInstance card, EventSink sink)
+        {
+            if (st == null || card == null || sink == null) return;
+
+            CardSpec spec;
+            if (!_library.TryGet(card.DefId, out spec)) return;
+            if (spec.DiscardEffects == null || spec.DiscardEffects.Length == 0) return;
+
+            CombatantState source = st.Player;
+            CombatantState target = spec.Target == TargetKind.Self ? st.Player : st.FirstLivingEnemy();
+
+            ExecuteEffectList(sink, st, spec, spec.DiscardEffects, source, target, card);
+
+            st.CheckDeaths(sink);   // 触发效果可能打死人，结算完统一认死
         }
 
         // 【S4 变更】原先这里有个 ResolveEventCard(CardSpec, EffectContext) —— S1 时预留的。
@@ -116,7 +194,32 @@ namespace Yx3d.Logic
         private void ExecuteEffectsCore(EventSink sink, CombatState st, CardSpec spec,
                                         CombatantState source, CombatantState target, CardInstance card)
         {
-            IReadOnlyList<EffectSpec> effects = spec.Effects;
+            ExecuteEffectList(sink, st, spec, spec.Effects, source, target, card);
+        }
+
+        /// <summary>
+        /// 按一张牌的目标规则跑一串效果。
+        /// 【为什么单独抽出来】"被弃置时触发"（<see cref="ResolveDiscardTriggers"/>）要用
+        /// **同一套**目标规则，但效果列表是另一张（DiscardEffects）。抽成参数之后只有一份循环体，
+        /// 两个入口不可能在"全体 / 自己"这些分支上分叉。
+        /// </summary>
+        private void ExecuteEffectList(EventSink sink, CombatState st, CardSpec spec,
+                                       IReadOnlyList<EffectSpec> effects,
+                                       CombatantState source, CombatantState target, CardInstance card)
+        {
+            // 【★ "对自己"的招式必须作用于**施法者**，不是调用方传进来的 target】
+            //
+            // 玩家的 Self 牌没问题：ResolveTarget(Self) 返回 st.Player，而 source 也是玩家。
+            // 但敌人出牌走 ResolveEnemyAction，传进来的 target 是**玩家**，且不经过 ResolveTarget。
+            // 于是敌人写着 TargetKind.Self 的招式，效果全落到玩家头上：
+            //   「蜷缩护刺」的 3 层荆棘 → 加给玩家（玩家打它反而自己被扎）
+            //   「鼓胀」的自身力量 +2     → 加给玩家（玩家的伤害莫名变高）
+            // 这类错不报错、也不崩，只是把敌人的自增益变成对你的增益 —— 最像"设计如此"的那种 bug。
+            //
+            // Self 的语义只可能是"施法者本人"，所以在这里统一收口，两条路径都不再依赖调用方的传参。
+            if (spec.Target == TargetKind.Self && source != null) target = source;
+
+            if (effects == null) return;
             for (int i = 0; i < effects.Count; i++)
             {
                 EffectSpec eff = effects[i];

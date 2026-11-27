@@ -94,10 +94,13 @@ public class GameFlowHost : MonoBehaviour
     private readonly CombatBeatPlayer _beats = new CombatBeatPlayer();
     private int _lastIntentCount;
     private int _lastTurnEndsSeen;
+    private float _lastTurnEndTime;
+    private int _phaseTrailSeen;
     private bool _enemyBeatQueued;
 
     // ——— S27：三块真正的 HUD ———
     private PlayerHudView _playerHud;
+    private GoldBadgeView _goldBadge;
     private EnemyPlateView _plates;
     private RelicBarView _relicBar;
 
@@ -212,6 +215,8 @@ public class GameFlowHost : MonoBehaviour
 
     private void Start()
     {
+        ApplyMarkerStyle();
+
         _player = FindObjectOfType<Player>();
         if (_player == null)
         {
@@ -281,6 +286,46 @@ public class GameFlowHost : MonoBehaviour
                   "**地图每局随机**（S21 起）：位置不变、排里装什么变；本局种子见上一条日志。" +
                   "**Tab=查看牌组/牌堆**，Esc 关闭。战斗奖励 " +
                   (Flow.HasRewardPool ? "已启用" : "未启用") + "。", this);
+    }
+
+    /// <summary>
+    /// 把 `Resources/MarkerStyle.asset` 的数值盖到本组件的字段上（S37）。
+    ///
+    /// 【为什么"覆盖字段"而不是"处处读资产"】下游有几十处直接用 enemyHeight / enemySpacing；
+    /// 改成处处读资产会散成一地。启动时盖一次，字段仍是唯一入口 ——
+    /// 代价是运行中改资产要重进 Play 才生效（写进日志里，免得以为没生效）。
+    /// </summary>
+    private void ApplyMarkerStyle()
+    {
+        MarkerStyle style = MarkerStyle.Current;
+        if (style == null)
+        {
+            Debug.Log("[GameFlowHost] 没找到 Resources/MarkerStyle.asset，使用代码默认值。" +
+                      "（菜单：Tools/yx3d/创建立牌调参表）", this);
+            return;
+        }
+
+        enemyHeight = style.enemyHeight;
+        enemySpawnDistance = style.enemySpawnDistance;
+        enemySpacing = style.enemySpacing;
+        nodeArtHeight = style.nodeArtHeight;
+        corridorHalfWidth = style.corridorHalfWidth;
+
+        TurnTempo.TurnEndSeconds = style.turnEndSeconds;
+        TurnTempo.EnemyTurnSeconds = style.enemyTurnSeconds;
+
+        // 调试：强制所有敌人节点打同一场（见 NodeMapGenerator.ForceEncounterId）
+        NodeMapGenerator.ForceEncounterId = style.forceEncounterId;
+
+        if (!string.IsNullOrEmpty(style.forceEncounterId))
+        {
+            Debug.Log("[GameFlowHost] ⚠ 已强制遭遇：" + style.forceEncounterId
+                      + "（所有敌人节点都用它）。测完记得把 MarkerStyle.forceEncounterId 清空。", this);
+        }
+
+        Debug.Log("[GameFlowHost] 已载入调参表：敌高 " + enemyHeight + " m，间距 " + enemySpacing
+                  + " m，前推 " + style.rowForwardOffset + " m，节奏 "
+                  + TurnTempo.TurnEndSeconds + " / " + TurnTempo.EnemyTurnSeconds + " s", this);
     }
 
     private void Update()
@@ -500,8 +545,15 @@ public class GameFlowHost : MonoBehaviour
         _plates = EnemyPlateView.Create(layer);
         _plates.Bind(Flow, _presenter, _enemies);
 
+        // 名牌可命中之后，点它要能选中敌人（否则敌人头顶会出现一块点不动的死区）
+        _plates.SetBoard(_board);
+
         _relicBar = RelicBarView.Create(layer);
         _relicBar.Bind(Flow, _relicAsset);
+
+        // 金币徽章：整局资源，探索态也要显示 —— 所以它不挂在 PlayerHudView（那块战斗外会整块隐藏）
+        _goldBadge = GoldBadgeView.Create(layer);
+        _goldBadge.Bind(Flow);
 
         // 查看面板单独一层，而且**必须最后建**：uGUI 靠 sibling 顺序决定前后，
         // 它要盖在卡牌看板与状态面板之上。
@@ -685,10 +737,27 @@ public class GameFlowHost : MonoBehaviour
 
         // 证据：每次进入"回合结束"打一行。**如果这行每回合都出现，说明阶段在跑**；
         // 那时若仍感觉不到停顿，问题就只剩"时长太短"，而不是"没执行"。
+        // 【毫秒级】日志只有"时:分:秒"量不出 0.5 s 和 0.9 s 的差别，
+        // 而这一串 bug 的关键恰恰是"一回合该多长"。用 time 的小数位把间隔钉出来。
         if (manager.TurnEndsSeen != _lastTurnEndsSeen)
         {
             _lastTurnEndsSeen = manager.TurnEndsSeen;
-            Debug.Log("[Combat] 回合结束 #" + manager.TurnEndsSeen + "（停顿 0.35s）");
+            Debug.Log("[Combat] 回合结束 #" + manager.TurnEndsSeen
+                      + " @ " + Time.time.ToString("F2")
+                      + "（上次至今 " + (Time.time - _lastTurnEndTime).ToString("F2") + "s）");
+            _lastTurnEndTime = Time.time;
+        }
+
+        // 阶段切换也记一条：能看出"回合结束 → 敌人回合 → 玩家行动"各自占了多少时间，
+        // 以及有没有哪一跳被整个跳过（例如直接从清理跳到下一回合）。
+        // 【★ 按轨迹打印，不再按帧采样 label】
+        // 一帧内可以走完好几个阶段，采样只能看到首尾；轨迹是累积的，一条不漏。
+        while (_phaseTrailSeen < manager.PhaseTrail.Count)
+        {
+            string name = manager.PhaseTrail[_phaseTrailSeen];
+            _phaseTrailSeen++;
+            Debug.Log("[Combat] → " + name + " @ " + Time.time.ToString("F2")
+                      + "（回合 " + manager.State.Turn + "，dt " + Time.deltaTime.ToString("F3") + "）");
         }
 
         // 【★ 2026-11-04：改为"点击即起拍"】
@@ -716,6 +785,29 @@ public class GameFlowHost : MonoBehaviour
         {
             _beats.Enqueue(CombatBeat.EnemyAttack);
             _enemyBeatQueued = true;
+
+            // 【诊断】敌人出手前打一行"血量 + 意图"。
+            // 半血暴走的规则是 hp% <= 阈值，而界面上只有一个血条 ——
+            // 玩家（和我）看不到百分比时只能凭感觉猜"为什么它一直在攻击"。
+            // 这行把判断依据直接写出来：46% 意味着已经低于 50% 的阈值。
+            CombatState st = manager.State;
+            if (st != null && Flow.Library != null)
+            {
+                for (int i = 0; i < st.Enemies.Count; i++)
+                {
+                    CombatantState e = st.Enemies[i];
+                    if (e.IsDead) continue;
+
+                    EnemyIntent it = st.PreviewIntent(e, Flow.Library);
+                    int pct = e.MaxHp > 0 ? (e.Hp * 100 / e.MaxHp) : 0;
+
+                    // 回合数也要打：轮转是 (Turn-1)%招式数，Turn 卡住不动就会永远出同一张牌。
+                    // “一直攻击”到底是“半血暴走”还是“回合数没动”，看这一行就能分开。
+                    Debug.Log("[Enemy] 回合 " + st.Turn + "　" + e.DisplayName + " " + e.Hp + "/" + e.MaxHp
+                              + "（" + pct + "%）意图=" + (it.CardName ?? "?") + "　伤害 " + it.Damage
+                              + "　自身荆棘 " + e.GetStatus(StatusKind.Thorns));
+                }
+            }
         }
         else if (!enemyPhase)
         {
@@ -1002,7 +1094,12 @@ public class GameFlowHost : MonoBehaviour
 
         Vector3 desired = origin.position + origin.right * spec.OffsetX + origin.forward * spec.OffsetZ;
 
-        GameObject node = new GameObject("[Node] " + spec.Id);
+        // 外观预制体：Nodes/<kind> 优先（节点种类可各有一套），再退回通用 NodeMarker，
+        // 都没有就代码自建。数值仍在 Resources/MarkerStyle.asset。
+        GameObject nodePrefab = Resources.Load<GameObject>("Nodes/" + spec.Kind) ??
+                                Resources.Load<GameObject>("Nodes/NodeMarker");
+        GameObject node = nodePrefab != null ? Instantiate(nodePrefab) : new GameObject("[Node] " + spec.Id);
+        node.name = "[Node] " + spec.Id;
         node.transform.position = SnapToGround(desired, 0f);
 
         // 【S19：走惰性属性，不再直接读字段】
@@ -1017,7 +1114,9 @@ public class GameFlowHost : MonoBehaviour
         // 有专属立绘的节点不染色，图自己说明了自己是什么。
         Color tint = usingFallback ? NodeArtLibrary.ColorForKind(spec.Kind) : Color.white;
 
-        NodeView view = node.AddComponent<NodeView>();
+        NodeView view = node.GetComponent<NodeView>();
+        if (view == null) view = node.AddComponent<NodeView>();
+        else view.MarkFromPrefab();
         // 固定朝向，不跟相机转（S23）。理由与代价见 NodeBillboardMath.FixedFacingYaw。
         view.Initialize(art, nodeArtHeight, tint, NodeBillboardMath.FixedFacingYaw);
 
@@ -1107,6 +1206,23 @@ public class GameFlowHost : MonoBehaviour
     ///
     /// 【id 用 CombatantState.Id】出牌时 targetId 传的就是它，敌方行动、死亡事件也都靠它对齐。
     /// </summary>
+    /// <summary>
+    /// 找这个敌人该用的外观预制体：专属 → 通用 → null（代码自建）。
+    ///
+    /// 【为什么"专属优先"】这就是复用的用法：想要"每种敌人长得不一样"时，
+    /// 不需要改任何代码 —— 复制通用预制体做一个 Variant、换掉材质，命名成 `Enemies/slime.prefab` 即可。
+    /// 找不到专属的就退回通用，所以加一种敌人不必先做美术。
+    /// </summary>
+    private static GameObject LoadEnemyPrefab(string speciesId)
+    {
+        if (!string.IsNullOrEmpty(speciesId))
+        {
+            GameObject bySpecies = Resources.Load<GameObject>("Enemies/" + speciesId);
+            if (bySpecies != null) return bySpecies;
+        }
+        return Resources.Load<GameObject>("Enemies/EnemyBillboard");
+    }
+
     /// <summary>上一次生成立牌时对应的节点 id。用来挡住"同一场生成两遍"。</summary>
     private string _lastSpawnNodeId;
 
@@ -1203,7 +1319,10 @@ public class GameFlowHost : MonoBehaviour
             //
             // 现在：位置 = 节点位置 + 排面朝向 × 固定偏移；高度 = 节点高度（地面）。
             // 玩家只剩"被转过去看"这一个职责 —— 朝向本来就该由相机适配。
-            const float RowForwardOffset = 2.2f;
+            // 前推距离可调（MarkerStyle.rowForwardOffset）：改这一个数就能整体调远近。
+            float RowForwardOffset = MarkerStyle.Current != null
+                ? MarkerStyle.Current.rowForwardOffset
+                : 2.2f;
 
             // 【★ 不再测量、不再推导 —— 直接按"排"算】
             // 这一版之前的做法（量净空选轴、按 hint 定轴、按交叉方向推）每一版都能在某个
@@ -1341,7 +1460,17 @@ public class GameFlowHost : MonoBehaviour
 
         for (int i = 0; i < enemies.Count; i++)
         {
-            GameObject go = new GameObject("[Combat] 敌人 " + enemies[i].Id);
+            // 外观预制体的查找顺序（决定"复用"怎么用）：
+            //   ① Enemies/<specId>      —— 这一种敌人的专属外观（做法：复制通用预制体做 Variant）
+            //   ② Enemies/EnemyBillboard —— 所有敌人共用的通用外观
+            //   ③ 都没有                    —— 代码自建（保证永远能跑）
+            // 数值不在这里，在 Resources/MarkerStyle.asset。
+            GameObject enemyPrefab = LoadEnemyPrefab(enemies[i].SpecId);
+            GameObject go = enemyPrefab != null
+                ? Instantiate(enemyPrefab)
+                : new GameObject("[Combat] 敌人 " + enemies[i].Id);
+
+            go.name = "[Combat] 敌人 " + enemies[i].Id;
 
             // 立牌 pivot 在底边 ⇒ 直接坐在平面高度上就是"脚踩地"，不需要再加半高
             go.transform.position = new Vector3(slots[i].x, formationY, slots[i].z);
@@ -1357,7 +1486,9 @@ public class GameFlowHost : MonoBehaviour
                 ? EnemyPalette(EnemyPaletteMath.ColorSlot(speciesIds, i))
                 : Color.white;
 
-            EnemyView view = go.AddComponent<EnemyView>();
+            EnemyView view = go.GetComponent<EnemyView>();
+            if (view == null) view = go.AddComponent<EnemyView>();
+            else view.MarkFromPrefab();          // 让 EnemyView 知道"该有插槽"
             view.CombatantId = enemies[i].Id;
             view.SetCamera(enemyCamera);
             view.Initialize(art, enemyHeight, color);

@@ -18,6 +18,25 @@ namespace Yx3d.Orchestration
         public readonly CardChoiceQueue Choices = new CardChoiceQueue();
         public readonly CardPermissionPolicy Permissions = new CardPermissionPolicy();
 
+        /// <summary>
+        /// 「即将进入一个战斗节点」的钩子（S66）。参数 = 节点 id、遭遇 id。
+        ///
+        /// 【为什么挂在这里，而不是让触发器直接调宿主】触发器（L4）已经持有 GameFlow，
+        /// 而"存档"是宿主（也是 L4）的事。用回调把两者接起来，触发器就不需要认识宿主；
+        /// 将来换一个宿主（比如做关卡编辑器预览）也不用改触发器。
+        /// 为 null = 没人关心（headless 里就是这样）。
+        /// </summary>
+        public System.Action<string, string> CombatNodeEntering;
+
+        /// <summary>
+        /// 「一场战斗结束了」（S69）。参数 = 结果、那场战斗挂在哪个节点上（可能是 null）。
+        ///
+        /// 【为什么在这里通知，而不是让表现层轮询】战斗结束时表现层能看到的只剩
+        /// "Combat.Active 变 false" —— 而结果（胜负）与节点 id 在那之前就已经被清掉了。
+        /// 结束时点是**编排层才知道的事实**，所以由它通知，表现层只负责展示。
+        /// </summary>
+        public System.Action<Yx3d.Logic.CombatOutcome, string> CombatResolved;
+
         /// <summary>商店模态的实例（S31）。面板从这里拉当前这盘货，null 就不显示。</summary>
         public ShopModal Shop { get; private set; }
 

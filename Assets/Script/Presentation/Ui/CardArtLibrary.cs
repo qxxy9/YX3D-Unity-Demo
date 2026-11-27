@@ -27,6 +27,12 @@ public sealed class CardArtLibrary
     /// <summary>约定入口的目录（Resources 下，不带 "Assets/Resources/" 前缀）。</summary>
     public const string ConventionDir = "Cards";
 
+    /// <summary>
+    /// 升级版 id 的后缀（打击 → 打击+ 就是 strike → strike_plus，见 PrototypeContent.CardIds）。
+    /// 约定入口找不到图时，会去掉这个后缀再找一次 —— 美术按"牌"画，不按"等级"。
+    /// </summary>
+    public const string PlusSuffix = "_plus";
+
     private readonly Sprite _fallback;
     private readonly Dictionary<string, Sprite> _overrides = new Dictionary<string, Sprite>();
     private readonly Dictionary<string, Sprite> _resolved = new Dictionary<string, Sprite>();
@@ -95,7 +101,24 @@ public sealed class CardArtLibrary
         if (asSprite != null) return asSprite;
 
         Texture2D tex = Resources.Load<Texture2D>(path);
-        if (tex == null) return null;
+
+        if (tex == null)
+        {
+            // 【升级版继承基础卡的图】S73。
+            //
+            // `strike_plus` 没有自己的美术文件（美术是按"牌"画的，不是按"等级"）。
+            // 如果这里直接返回 null，它就会落到默认图 —— 于是手牌里
+            // "打击"（三道斜线）和"打击+"（一张通用占位）长得完全不像同一张牌，
+            // 玩家会以为那是两张不同的牌。
+            //
+            // 美术的语义是"这是哪一张牌"，不是"这是第几级"，所以升级版就该用同一张图。
+            if (cardId != null && cardId.EndsWith(PlusSuffix))
+            {
+                return LoadConvention(cardId.Substring(0, cardId.Length - PlusSuffix.Length));
+            }
+
+            return null;
+        }
 
         return Sprite.Create(tex, new Rect(0f, 0f, tex.width, tex.height),
                              new Vector2(0.5f, 0.5f), 100f);

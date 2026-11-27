@@ -37,7 +37,11 @@ namespace Yx3d.Logic
             int after = before + ctx.Spec.Magnitude;
 
             if (after > run.PlayerMaxHp) after = run.PlayerMaxHp;
-            if (after < 0) after = 0;
+
+            // 【S71：扣血不致死】Magnitude 为负时这条效果是"付出代价"（开箱箱底的锈钉），
+            // 不是伤害 —— 玩家在事件里既不能防御也不能预判，让它成为一种新的死法
+            // 只会让人莫名其妙。最低留 1 点，"差点死掉"已经把话说完了。
+            if (after < 1) after = 1;
 
             run.PlayerHp = after;
 
@@ -113,6 +117,96 @@ namespace Yx3d.Logic
 
             int count = ctx.Spec.Magnitude > 0 ? ctx.Spec.Magnitude : 1;
             RelicDrops.Grant(ctx.Run, count, ctx.Sink);
+        }
+    }
+
+    /// <summary>
+    /// 获得**指定的**一件遗物（S92）。遗物 id 在 <see cref="EffectSpec.Payload"/>。
+    ///
+    /// 【和 GainRelicExecutor 的分工】那个是"随机掉一件"，这个是"货架上写着名字的那一件"。
+    /// 事件里卖诅咒遗物时必须是后者 —— 玩家点的那张卡上写着"血怒护符"，
+    /// 结算却抽到"碎骨腰带"，那不叫随机，叫骗人。
+    ///
+    /// 【已经持有时怎么办】GrantRelic 返回 false ⇒ 发一条 Declined，不静默。
+    /// 这种情况只有"内容把同一件遗物挂在两个事件上、玩家都买了"才会出现，
+    /// 是内容错误，但它必须当场可见，而不是变成"点了一下，什么都没发生"。
+    /// </summary>
+    public sealed class GrantRelicByIdExecutor : IEffectExecutor
+    {
+        public EffectKind Kind { get { return EffectKind.GainRelicById; } }
+
+        public void Execute(EffectContext ctx)
+        {
+            if (ctx.Run == null) return;
+
+            string id = ctx.Spec.Payload;
+            if (string.IsNullOrEmpty(id))
+            {
+                if (ctx.Sink != null) ctx.Sink.Emit(new RelicDropDeclinedEvent("效果里没写遗物 id"));
+                return;
+            }
+
+            // 【表和 id 必须对得上】表里没有这件 ⇒ 内容写错了。先报一条可读的，
+            // 再交给 GrantRelic（它自己也会因为未知 id 抛异常 —— 让它抛，不要吞）。
+            if (ctx.Run.RelicCatalog != null)
+            {
+                RelicSpec spec;
+                if (!ctx.Run.RelicCatalog.TryGet(id, out spec))
+                {
+                    if (ctx.Sink != null) ctx.Sink.Emit(new RelicDropDeclinedEvent("遗物 id 不在表里：" + id));
+                    return;
+                }
+            }
+
+            if (!ctx.Run.GrantRelic(id))
+            {
+                if (ctx.Sink != null) ctx.Sink.Emit(new RelicDropDeclinedEvent("已经持有这件遗物：" + id));
+                return;
+            }
+
+            if (ctx.Sink != null) ctx.Sink.Emit(new RelicGainedEvent(id, ctx.Run.Relics.Count));
+        }
+    }
+
+    /// <summary>
+    /// 获得金币（S72）。Magnitude = 金额。
+    ///
+    /// 【为什么走 GrantGold 而不是直接写 Gold += N】IRunState 上留着可写属性，
+    /// 但 GrantGold 会顺手把负数夹到 0 并记 GoldClampCount ——
+    /// 加钱和扣钱共用一条路径，才不会出现"扣成负数"这种只在一边判的漏洞。
+    /// </summary>
+    public sealed class GainGoldExecutor : IEffectExecutor
+    {
+        public EffectKind Kind { get { return EffectKind.GainGold; } }
+
+        public void Execute(EffectContext ctx)
+        {
+            if (ctx.Run == null) return;
+            if (ctx.Spec.Magnitude <= 0) return;
+
+            ctx.Run.GrantGold(ctx.Spec.Magnitude);
+        }
+    }
+
+    /// <summary>
+    /// 花费金币（S72）。Magnitude = 金额。
+    ///
+    /// 【买不起的选项根本不会出现在面板上】过滤发生在 CardChoiceContext.FixedListOptions
+    /// （那里能同时看到"这张卡要多少钱"和"玩家有多少钱"）。
+    /// 所以这里不需要再判余额 —— 真判了也只是一个永远不成立的 if。
+    /// 但**仍然要夹 0**：选项是面板打开那一刻算的，中途有别的东西改金币的话，
+    /// 这里不能把余额打成负数。
+    /// </summary>
+    public sealed class SpendGoldExecutor : IEffectExecutor
+    {
+        public EffectKind Kind { get { return EffectKind.SpendGold; } }
+
+        public void Execute(EffectContext ctx)
+        {
+            if (ctx.Run == null) return;
+            if (ctx.Spec.Magnitude <= 0) return;
+
+            ctx.Run.GrantGold(-ctx.Spec.Magnitude);
         }
     }
 }

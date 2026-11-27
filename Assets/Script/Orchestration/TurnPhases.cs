@@ -149,6 +149,7 @@ namespace Yx3d.Orchestration
                             if (!_combat.TryPlayCard(intent.CardUid, intent.TargetId, out reason))
                             {
                                 _combat.PhaseLabel = "出牌被拒：" + reason;
+                                _combat.NoteReject(reason);
                             }
 
                             // 打出了「发现」牌：本帧不要再消费后续意图。
@@ -158,7 +159,59 @@ namespace Yx3d.Orchestration
                             break;
                         }
 
+                    case PlayerActionKind.PickHandCard:
+                        {
+                            string pickReason;
+                            if (!_combat.TryPickHandCard(intent.CardUid, out pickReason))
+                            {
+                                _combat.PhaseLabel = "选牌被拒：" + pickReason;
+                                _combat.NoteReject(pickReason);
+                            }
+                            break;
+                        }
+
+                    case PlayerActionKind.FinishHandPick:
+                        {
+                            string finishReason;
+                            if (!_combat.TryFinishHandPick(out finishReason))
+                            {
+                                // 没选满（Exactly）—— 提示但不结束，玩家必须继续选
+                                if (!string.IsNullOrEmpty(finishReason))
+                                {
+                                    _combat.PhaseLabel = "选牌被拒：" + finishReason;
+                                    _combat.NoteReject(finishReason);
+                                }
+                            }
+                            break;
+                        }
+
+                    case PlayerActionKind.PickDiscardCard:
+                        {
+                            string discardReason;
+                            if (!_combat.TryPickDiscardCard(intent.CardUid, out discardReason))
+                            {
+                                _combat.PhaseLabel = "打捞被拒：" + discardReason;
+                                _combat.NoteReject(discardReason);
+                            }
+                            break;
+                        }
+
                     case PlayerActionKind.EndTurn:
+                        // 选牌没完成时不许结束回合：否则 Exactly 的"代价"可以被跳过。
+                        if (_combat.HasPendingHandPick)
+                        {
+                            _combat.PhaseLabel = "还有选牌没有完成";
+                            return;
+                        }
+
+                        // 弃牌堆选取同理：没选完就结束回合，等于玩家白白浪费一次打捞机会，
+                        // 而待办会跨回合留着 —— 那种状态谁也说不清该怎么收场。
+                        if (_combat.HasPendingDiscardPick)
+                        {
+                            _combat.PhaseLabel = "还要从弃牌堆选一张";
+                            return;
+                        }
+
                         IsComplete = true;
                         return;
                 }
@@ -227,7 +280,7 @@ namespace Yx3d.Orchestration
             // 说明"传值"这条链上有一环没生效（谁传、什么时候传，我没法在编辑器外面验）。
             // 停顿是这一阶段的**固有属性**：它存在的理由就是"让玩家看清这一拍结束"。
             // 所以不再可配。无头测试照常跑（下面 verify 会说它有没有拖慢断言）。
-            _minSeconds = 0.35f;
+            _minSeconds = TurnTempo.TurnEndSeconds;
             _frames = 0;
 
             // 【★ 必须重置】IsComplete 是 private set 的自动属性，一旦为 true 就永远是 true。
@@ -286,7 +339,6 @@ namespace Yx3d.Orchestration
         private float _elapsed;
         private float _minSeconds;
         private int _frames;
-        private bool _acted;
 
         /// <summary>至少经过多少帧（理由同 TurnEndPhase：低帧率下秒数会被一帧吃掉）。</summary>
         private const int MinFrames = 4;
@@ -314,13 +366,12 @@ namespace Yx3d.Orchestration
 
             _elapsed = 0f;
             _frames = 0;
-            _acted = true;
 
             // 【★ 写死 0.55 s，不再从 CombatManager 读】
             // 和 TurnEndPhase 同样的理由：读外部传值的那条链在真机上没生效
             // （11-05 录像证据：6 秒内过了 11 个回合，说明敌人回合仍是瞬时的）。
             // 敌人出手必须有可见的长度，否则结束回合就是一路绿灯。
-            _minSeconds = 0.55f;
+            _minSeconds = TurnTempo.EnemyTurnSeconds;
 
             // 同上：不重置的话，第二回合起这个阶段会被当成"已完成"直接跳过。
             IsComplete = false;

@@ -15,35 +15,6 @@ using Yx3d.Orchestration;
 
 namespace Yx3d.Data
 {
-    /// <summary>
-    /// 一种敌人。做成**独立 SO 资产**（对齐 CardDef / EventNodeDef）：
-    /// 于是"黏液怪"在整个工程里只有一个定义，遭遇只引用它的 Id。
-    /// 这与 CardLibraryAsset 汇总 CardDef 是同一版式。
-    /// </summary>
-    [CreateAssetMenu(menuName = "yx3d/敌人", fileName = "Enemy_")]
-    public sealed class EnemyDef : ScriptableObject
-    {
-        [Tooltip("全局唯一。遭遇靠它引用这个敌人，不要用资产名。")]
-        public string Id;
-
-        public string DisplayName = "敌人";
-        public int Hp = 20;
-
-        [Tooltip("敌人行动牌：填 CardDef 的 Id。按回合轮转使用。")]
-        public List<string> Deck = new List<string>();
-
-        public EnemySpec ToSpec()
-        {
-            return new EnemySpec(Id, DisplayName, Hp,
-                Deck != null ? new List<string>(Deck) : new List<string>());
-        }
-
-        private void OnValidate()
-        {
-            if (string.IsNullOrEmpty(Id)) Id = name;
-        }
-    }
-
     [CreateAssetMenu(menuName = "yx3d/敌人表", fileName = "EnemyCatalog")]
     public sealed class EnemyCatalogAsset : ScriptableObject
     {

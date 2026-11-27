@@ -51,6 +51,16 @@ namespace Yx3d.Logic
         /// </summary>
         int PlayerMaxHp { get; }
 
+        /// <summary>
+        /// 永久削掉 <paramref name="amount"/> 点生命上限（S92，「余烬之心」这类诅咒遗物的代价）。
+        ///
+        /// 【为什么在只读上限之外还开这一个写口】上面的注释说的是"别让效果随手改上限"，
+        /// 而这里是**唯一一种被设计出来的改法**：它不走派生值，而是改基值，
+        /// 所以下一次 RecalculateStats 不会把它抹掉 —— 这正是"永久"该有的实现。
+        /// 仍要经过方法而不是 setter，因为"不许低于 1"这条约束得关在一个地方。
+        /// </summary>
+        void ReduceMaxHp(int amount);
+
         /// <summary>牌组：CardSpec.Id 列表。升级类效果会就地替换其中一项。</summary>
         IList<string> Deck { get; }
 

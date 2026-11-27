@@ -46,6 +46,12 @@ namespace Yx3d.Logic
         /// <summary>这一场的战斗钩子实例（每场新建）。</summary>
         public readonly List<ICombatHook> CombatHooks = new List<ICombatHook>();
 
+        /// <summary>这一场的"玩家回合结束"钩子实例（每场新建，S92）。</summary>
+        public readonly List<ITurnEndHook> TurnEndHooks = new List<ITurnEndHook>();
+
+        /// <summary>这一场的"战斗结束"钩子实例（每场新建，S92）。</summary>
+        public readonly List<ICombatEndHook> CombatEndHooks = new List<ICombatEndHook>();
+
         /// <summary>按什么顺序装配的（调试 / 日志用，不参与规则）。</summary>
         public readonly List<string> RelicIds = new List<string>();
 
@@ -91,6 +97,19 @@ namespace Yx3d.Logic
                 for (int i = 0; i < hooks.Length; i++)
                 {
                     if (hooks[i] != null) loadout.CombatHooks.Add(hooks[i]);
+                }
+
+                // S92：两个新时机的钩子同样按遗物累加。空数组是常态（绝大多数遗物没有这几类）。
+                ITurnEndHook[] turnEnd = spec.CreateTurnEndHooks();
+                for (int i = 0; i < turnEnd.Length; i++)
+                {
+                    if (turnEnd[i] != null) loadout.TurnEndHooks.Add(turnEnd[i]);
+                }
+
+                ICombatEndHook[] combatEnd = spec.CreateCombatEndHooks();
+                for (int i = 0; i < combatEnd.Length; i++)
+                {
+                    if (combatEnd[i] != null) loadout.CombatEndHooks.Add(combatEnd[i]);
                 }
             }
 

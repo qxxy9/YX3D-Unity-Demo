@@ -1,0 +1,22 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2ba167e8505924548a8414d70961c324, type: 3}
+  m_Name: event_forge_mouth
+  m_EditorClassIdentifier: 
+  Id: event_forge_mouth
+  Title: "\u7194\u7089\u7684\u5634"
+  Description: "\u7089\u819B\u8FD8\u5F20\u7740\u3002\u91CC\u9762\u7684\u706B\u4E0D\u662F\u7EA2\u7684\uFF0C\u662F\u70E7\u4E86\u592A\u4E45\u4E4B\u540E\u53D1\u767D\u7684\u90A3\u79CD\u989C\u8272\u3002\u4F60\u7684\u724C\u4E00\u9760\u8FD1\u5C31\u5F00\u59CB\u53D1\u70EB\uFF0C\u8FB9\u7F18\u5377\u8D77\u6765\u4E86\u4E00\u70B9\u70B9\u3002"
+  Options:
+  - forge_temper
+  - forge_warm
+  - leave_chest
+  PoolId: 

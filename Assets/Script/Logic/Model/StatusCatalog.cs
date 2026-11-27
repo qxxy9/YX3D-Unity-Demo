@@ -113,6 +113,12 @@ namespace Yx3d.Logic
             new StatusSpec(StatusKind.Thorns, "荆棘",
                 "被攻击时对攻击者反伤（层数 = 每次反多少）；护甲全挡住也会触发",
                 true, StatusDecay.None, null),
+
+            // 【为什么是"回合开始"而不是"回合结束"】护甲在本回合内要能挡住敌人；
+            // 放在回合结束产出的甲，会在下一次敌人行动前被清掉（玩家看得见但用不上）。
+            new StatusSpec(StatusKind.Fortify, "加固",
+                "自己回合开始时获得等量护甲（层数 = 每回合护甲）；不衰减",
+                false, StatusDecay.None, FortifyHook.Instance),
         };
 
         static StatusCatalog()

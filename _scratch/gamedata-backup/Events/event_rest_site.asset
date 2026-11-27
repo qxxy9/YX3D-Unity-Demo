@@ -1,0 +1,22 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2ba167e8505924548a8414d70961c324, type: 3}
+  m_Name: event_rest_site
+  m_EditorClassIdentifier: 
+  Id: event_rest_site
+  Title: "\u5E9F\u5F03\u7684\u8425\u5730"
+  Description: "\u4F59\u70EC\u8FD8\u6CA1\u51C9\u900F\u3002\u4F60\u53EF\u4EE5\u5C31\u7740\u8FD9\u70B9\u706B\u5149\u5598\u53E3\u6C14\uFF0C\u6216\u8005\u628A\u5BB6\u4F19\u78E8\u5FEB\u4E00\u70B9\u2014\u2014\u4E24\u6837\u90FD\u505A\uFF0C\u706B\u5C31\u706D\u4E86\u3002"
+  Options:
+  - rest
+  - upgrade
+  - leave_chest
+  PoolId: 

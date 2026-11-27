@@ -1,0 +1,21 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2ba167e8505924548a8414d70961c324, type: 3}
+  m_Name: event_corpse_pile
+  m_EditorClassIdentifier: 
+  Id: event_corpse_pile
+  Title: "\u8840\u9508\u7684\u5C38\u5806"
+  Description: "\u51E0\u4E2A\u4EBA\u53E0\u5728\u4E00\u8D77\uFF0C\u7532\u7247\u8FD8\u6263\u7740\u3002\u4ED6\u4EEC\u7684\u94B1\u888B\u5927\u6982\u7387\u8FD8\u5728\u2014\u2014\u53EA\u8981\u4F60\u4E0D\u4ECB\u610F\u628A\u624B\u4F38\u8FDB\u53BB\u3002"
+  Options:
+  - scavenge
+  - leave_chest
+  PoolId: 

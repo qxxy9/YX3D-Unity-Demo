@@ -16,6 +16,15 @@ namespace Yx3d.Orchestration
         None = 0,
         PlayCard = 1,
         EndTurn = 2,
+
+        /// <summary>选中一张手牌交给"选牌待办"（消耗 / 弃掉）。</summary>
+        PickHandCard = 3,
+
+        /// <summary>提前结束选牌（只有 AtMost 规则允许；Exactly 会被拒）。</summary>
+        FinishHandPick = 4,
+
+        /// <summary>从弃牌堆选一张，放到抽牌堆顶（S65）。</summary>
+        PickDiscardCard = 5,
     }
 
     public readonly struct PlayerActionIntent
@@ -43,6 +52,22 @@ namespace Yx3d.Orchestration
         public void RequestPlayCard(int cardUid, string targetId, string source)
         {
             _queue.Enqueue(new PlayerActionIntent(PlayerActionKind.PlayCard, cardUid, targetId, source));
+        }
+
+        public void RequestPickHandCard(int cardUid, string source)
+        {
+            _queue.Enqueue(new PlayerActionIntent(PlayerActionKind.PickHandCard, cardUid, null, source));
+        }
+
+        public void RequestFinishHandPick(string source)
+        {
+            _queue.Enqueue(new PlayerActionIntent(PlayerActionKind.FinishHandPick, -1, null, source));
+        }
+
+        /// <summary>从弃牌堆选一张放到抽牌堆顶（S65）。</summary>
+        public void RequestPickDiscardCard(int cardUid, string source)
+        {
+            _queue.Enqueue(new PlayerActionIntent(PlayerActionKind.PickDiscardCard, cardUid, null, source));
         }
 
         /// <summary>

@@ -27,8 +27,26 @@ namespace Yx3d.Logic
         public readonly List<CardInstance> Hand = new List<CardInstance>();
         public readonly List<CardInstance> DiscardPile = new List<CardInstance>();
 
+        /// <summary>
+        /// 本场已离场的牌（能力牌 / 消耗牌）。**刻意不是"牌堆"** ——
+        /// 它不参与抽牌、不参与 ReshuffleDiscardIntoDraw，只做"这场发生过什么"的记录
+        /// 和查看面板的一页。名字仍叫 Pile 是为了和 DrawPile/DiscardPile 读起来一致。
+        /// </summary>
+        public readonly List<CardInstance> ExhaustPile = new List<CardInstance>();
+
         // ——— 回合状态 ———
         public int Turn;
+
+        /// <summary>
+        /// 本回合玩家**主动**弃掉的牌数（S103）。
+        ///
+        /// 【口径】只由 <see cref="MoveToDiscard"/> 累加（选牌弃、弃一张都算），
+        /// 不包括 <see cref="DiscardHand"/>（回合结束整手清掉）。理由见那张牌的说明。
+        ///
+        /// 【为什么放在 CombatState 而不是 CardSpec 侧】它是"这一场、这一回合"的状态，
+        /// 必须跟着战斗走；写在卡上就得每张牌自己记，重复十几次还会漏清零。
+        /// </summary>
+        public int DiscardsThisTurn;
         public int Energy;
         public int StartingPlayerHp;
         public bool PlayerTurnActive;
@@ -192,6 +210,9 @@ namespace Yx3d.Logic
         /// </summary>
         public void BeginCombat(EventSink sink)
         {
+            // 每场战斗都是全新的消耗记录。CombatState 一般是每场新建的，
+            // 但这一行让"复用同一个 state 打第二场"也不会带上一场的账。
+            ExhaustPile.Clear();
             Rng.Shuffle(DrawPile);
             sink.Emit(new CombatStartedEvent(EncounterId, Player.Id, Player.MaxHp, Enemies.Count));
         }
@@ -203,6 +224,9 @@ namespace Yx3d.Logic
         // 复用会表现为"上一场触发过，这场再也不触发"，而且不报错（11 号文档 §3.3）。
         private readonly List<ICombatHook> _combatHooks = new List<ICombatHook>();
         private bool _combatHooksRan;
+
+        /// <summary>玩家回合结束的钩子（S92）。与 _combatHooks 同理：每场新建、绝不复用。</summary>
+        private readonly List<ITurnEndHook> _turnEndHooks = new List<ITurnEndHook>();
 
         public void SetCombatHooks(IList<ICombatHook> hooks)
         {
@@ -232,13 +256,23 @@ namespace Yx3d.Logic
         public void BeginPlayerTurn(EventSink sink)
         {
             Turn++;
+
+            // 计数器必须在这里清零，而不是在回合结束 —— 回合结束时弃牌堆还会被扫一遍，
+            // 清在那里会让"上回合弃的牌"漏进这一回合。
+            DiscardsThisTurn = 0;
+
             Energy = EnergyPerTurn;
             PlayerTurnActive = true;
             Player.Block = 0;   // 护甲只在"自己回合内"有效，回合开始清零
             sink.Emit(new TurnStartedEvent(Turn, Player.Id));
             StatusRuntime.OnTurnStart(this, sink, Player, Damage);
-            RunCombatHooksOnce(sink);
             if (Hand.Count < HandSize) Draw(sink, HandSize - Hand.Count);
+
+            // 【★ 战斗钩子必须排在"补满手牌"之后】
+            // 否则"战斗开始抽 N 张"会被补牌逻辑吃掉：先抽 2 张（手牌 2），
+            // 再补 3 张补到上限 5 —— 净效果为 0，遗物写了等于没写。
+            // 护甲类钩子（铁环）放在这里也正确：此刻甲刚被清空，正是"开场护甲"该加的时机。
+            RunCombatHooksOnce(sink);
         }
 
         /// <summary>
@@ -262,6 +296,36 @@ namespace Yx3d.Logic
             PlayerTurnActive = false;
             sink.Emit(new TurnEndedEvent(Turn, Player.Id));
             DiscardHand();
+
+            // 【S92：回合结束钩子】放在发事件与弃手牌**之后** ——
+            // 它们是"这一轮已经结束"的追加结算，先让 TurnEnded 与弃牌把状态收干净，
+            // 再让遗物往这个干净的状态上加（"回合结束叠力量"要叠到下一回合去）。
+            RunTurnEndHooks(sink);
+        }
+
+        /// <summary>
+        /// 玩家回合结束的遗物钩子（S92）。
+        ///
+        /// 【为什么不复用 _combatHooks】那是"战斗开始只跑一次"的时机，
+        /// 合并会需要 if (是不是第一回合) —— 两条时机本来就不该长成同一个接口（见 ITurnEndHook）。
+        /// </summary>
+        private void RunTurnEndHooks(EventSink sink)
+        {
+            for (int i = 0; i < _turnEndHooks.Count; i++)
+            {
+                _turnEndHooks[i].OnTurnEnd(this, sink);
+            }
+        }
+
+        /// <summary>装这一场的回合结束钩子（每场新建，见 CombatLoadout）。</summary>
+        public void SetTurnEndHooks(IList<ITurnEndHook> hooks)
+        {
+            _turnEndHooks.Clear();
+            if (hooks == null) return;
+            for (int i = 0; i < hooks.Count; i++)
+            {
+                if (hooks[i] != null) _turnEndHooks.Add(hooks[i]);
+            }
         }
 
         /// <summary>所有敌人依次行动（最小闭环：每个敌人循环打自己牌组里的下一张）。</summary>
@@ -275,6 +339,10 @@ namespace Yx3d.Logic
                 CombatantState enemy = alive[i];
                 if (enemy.IsDead) continue;
 
+                // 【S86】新回合开始，旧护甲作废 —— 和玩家在 BeginPlayerTurn 清甲对称。
+                // 必须在 OnTurnStart 之前：加固（Fortify）之类的钩子要在清完之后才加。
+                enemy.Block = 0;
+
                 // 敌人自己的回合开始：延迟伤害到期（敌人的账也在它自己行动前结）。
                 // 必须在"它出手"之前 —— 一个已经该倒下的敌人不该再打你一下。
                 StatusRuntime.OnTurnStart(this, sink, enemy, Damage);
@@ -285,12 +353,16 @@ namespace Yx3d.Logic
                 // 用实例 id 去查永远查不到（slime#1 不在种类表里）—— 那会让敌人**全部不出手**，
                 // 而且是静默的：没有报错，只是每回合什么都不发生。
                 EnemySpec spec = FindEnemySpec(enemy.SpecId);
-                if (spec == null || spec.Deck.Count == 0) continue;
+                if (spec == null) continue;
 
                 // 敌人行动按回合数轮转取卡，保证可复现。
                 // 下标算法走 EnemyIntentPreview.ActionIndex —— 意图预告读的是同一处，
                 // 两边各写一遍 `(Turn-1)%Count` 的话，某天改轮转规则会让"预告的牌"与"真打的牌"分家。
-                string cardId = spec.Deck[EnemyIntentPreview.ActionIndex(Turn, spec.Deck.Count)];
+                // 选招走 EnemyActionPicker（唯一入口）：它同时考虑"血量阈值换表"。
+                // 意图预告读的是同一处，所以预告与实际不会分家。
+                string cardId = EnemyActionPicker.PickCard(spec, enemy, Turn);
+                if (string.IsNullOrEmpty(cardId)) continue;
+
                 CardSpec cardSpec;
                 if (!library.TryGet(cardId, out cardSpec)) continue;
 
@@ -303,9 +375,17 @@ namespace Yx3d.Logic
         }
 
         /// <summary>
-        /// 回合结束：敌人护甲清零、状态按表衰减。放在阶段机 Cleanup 里调。
-        /// 注意玩家护甲不在这里清 —— 玩家护甲的生命周期是"到自己的下个回合开始"，
-        /// 由 BeginPlayerTurn 负责。写在这里会让护甲少挡一次敌人攻击。
+        /// 回合结束：状态按表衰减、判死。放在阶段机 Cleanup 里调。
+        ///
+        /// 【★ S86：敌人护甲不在这里清了】
+        /// 这里在阶段序列里紧跟在**敌人回合**之后（CombatStart → TurnStart → PlayerAction
+        /// → TurnEnd → EnemyTurn → **Cleanup** → 回到 TurnStart）。所以"在这里清敌人护甲"
+        /// 等于：敌人这回合刚给自己叠的甲，下一帧就被抹掉 —— 玩家一次也看不到，
+        /// 攻击也从来没被那层甲挡过。表现就是用户报的"意图上有护甲图标，但敌人身上没有甲"。
+        ///
+        /// 现在敌人护甲在**自己回合开始时**清（RunEnemyTurn 里），和玩家护甲在
+        /// BeginPlayerTurn 清零是对称的：护甲的有效期是"到自己的下个回合开始"。
+        /// 于是敌人在它回合叠的甲，会完整地活过玩家的整个回合。
         ///
         /// 【衰减规则从哪来】2026-10-18 起全部来自 StatusCatalog 表项（Decay 字段），
         /// 这里不再有"哪个状态减一层"的知识 —— 加一种带计时的状态不用回来改这段。
@@ -314,9 +394,7 @@ namespace Yx3d.Logic
         {
             for (int i = 0; i < Enemies.Count; i++)
             {
-                CombatantState e = Enemies[i];
-                e.Block = 0;
-                StatusRuntime.OnRoundEnd(this, sink, e);
+                StatusRuntime.OnRoundEnd(this, sink, Enemies[i]);
             }
 
             StatusRuntime.OnRoundEnd(this, sink, Player);
@@ -398,6 +476,42 @@ namespace Yx3d.Logic
         {
             Hand.Remove(card);
             DiscardPile.Add(card);
+
+            // 【S103：只统计"主动弃牌"，回合结束的整手弃置不算】
+            // 这张牌（清空弹匣）读的就是这个数：它想奖励"我为了循环主动扔掉的牌"，
+            // 而不是"系统在回合末帮我清掉的手牌"。所以 DiscardHand() 里刻意不累加。
+            DiscardsThisTurn++;
+        }
+
+        /// <summary>
+        /// 把一张牌从弃牌堆放到**抽牌堆顶**（S65）——下一次抽牌就会抽到它。
+        ///
+        /// 【"顶"是哪一个下标】抽牌走 `DrawPile[Count - 1]`（见 Draw），
+        /// 所以"顶"在列表**末尾**，放回去用 `Add`。这个约定只在这一处写清楚：
+        /// 写在两处（这里一个、Draw 一个）早晚会有一个被改成 `Insert(0, ...)`，
+        /// 而那种错不会报错，只会变成"我明明放上去了，下一张却不是它"。
+        /// </summary>
+        public void PutOnTopOfDrawPile(CardInstance card)
+        {
+            if (card == null) return;
+            DiscardPile.Remove(card);
+            DrawPile.Add(card);
+        }
+
+        /// <summary>
+        /// 打出后本场离场：从手牌移除、记进 ExhaustPile，**不进弃牌堆**。
+        ///
+        /// 【为什么必须和 MoveToDiscard 分开】进弃牌堆的牌会在抽牌堆空时被洗回来 ——
+        /// 能力牌（力量 +2）一旦能被洗回来，就变成"每两回合白拿 2 点力量"，
+        /// 那不是一个能力该有的强度；消耗牌同理，一次性的代价会直接消失。
+        /// </summary>
+        public void ExhaustCard(CardInstance card, EventSink sink)
+        {
+            Hand.Remove(card);
+            ExhaustPile.Add(card);
+
+            if (sink != null)
+                sink.Emit(new CardExhaustedEvent(Player.Id, card.DefId, card.Uid));
         }
 
         private void ReshuffleDiscardIntoDraw()
@@ -405,6 +519,24 @@ namespace Yx3d.Logic
             DrawPile.AddRange(DiscardPile);
             DiscardPile.Clear();
             Rng.Shuffle(DrawPile);
+        }
+
+        /// <summary>
+        /// 主动把整个弃牌堆洗进抽牌堆（S65，「倾囊」那张牌用）。
+        ///
+        /// 【为什么和自动洗牌共用一个实现】规则必须完全一致 ——
+        /// 自动洗牌（抽牌堆空时）和主动洗牌（玩家打牌）在玩家眼里就是同一件事，
+        /// 两份实现迟早会在"洗不洗"上分叉（比如一份洗、一份只是 Append），
+        /// 而那种差别只有"我明明洗了，下一张却不是随机"能看出来。
+        /// </summary>
+        public void ShuffleDiscardIntoDraw(EventSink sink)
+        {
+            if (DiscardPile.Count == 0) return;
+
+            int moved = DiscardPile.Count;
+            ReshuffleDiscardIntoDraw();
+
+            if (sink != null) sink.Emit(new CardsReshuffledEvent(Player.Id, moved));
         }
 
         /// <summary>把一张已存在的卡加入手牌（升级/获得时用）。</summary>

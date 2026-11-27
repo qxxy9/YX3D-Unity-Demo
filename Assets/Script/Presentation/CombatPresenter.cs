@@ -39,6 +39,19 @@ public sealed class CombatPresenter
     /// <summary>每条事件之间的播放间隔。调小 = 结算播得更快。</summary>
     public float StepDelay = 0.10f;
 
+    /// <summary>
+    /// 音效出口：(音效, 相对音量)。为 null 时全部静默。
+    /// 【为什么要外部注入】本类是纯 C# 类，不持有 AudioSource；
+    /// 由 GameFlowHost 接上 SfxPlayer.Play 即可，也让 Headless 复用不需要改这里。
+    /// 音量不是 0/1 二元 —— 敌人的动作、次要反馈都应该比玩家的轻声一档。
+    /// </summary>
+    public System.Action<SfxId, float> Sfx;
+
+    private void PlaySfx(SfxId id, float volumeScale)
+    {
+        if (Sfx != null) Sfx(id, volumeScale);
+    }
+
     public int PlayerHp { get; private set; }
     public int PlayerMaxHp { get; private set; }
 
@@ -142,9 +155,17 @@ public sealed class CombatPresenter
         if (evt is CardPlayedEvent cp)
         {
             CardSpec spec = manager.GetSpec(cp.CardId);
-            string who = st != null && cp.SourceId == st.Player.Id ? "你" : cp.SourceId;
+            bool byPlayer = st != null && cp.SourceId == st.Player.Id;
+            string who = byPlayer ? "你" : cp.SourceId;
             string suffix = string.IsNullOrEmpty(cp.TargetId) ? "" : " → " + NameOf(cp.TargetId);
             LastLine = who + " 打出「" + (spec != null ? spec.DisplayName : cp.CardId) + "」" + suffix;
+
+            // 【出牌本身不配音效（S118）】一条 CardPlayedEvent 后面紧跟着的就是它造成的后果：
+            // 攻击牌 → DamageDealt，防御牌 → BlockGained，抽牌牌 → CardsDrawn。
+            // 出牌音和这些音是**同一瞬间**的两个声音，听感上就是"重复"。
+            // 卡牌的反馈交给"它做了什么"，而不是"它被打了出去"。
+            // sfx_card_play 资源仍保留在 SfxCatalog 里 —— 将来若要做"拖牌吸附"之类的
+            // 纯手感反馈，那才是它该出现的地方。
             return;
         }
 
@@ -157,6 +178,8 @@ public sealed class CombatPresenter
                 if (PlayerHp < 0) PlayerHp = 0;
                 LastLine = "你受到 " + dd.Amount + " 点伤害"
                            + (dd.BlockAbsorbed > 0 ? "（护甲挡了 " + dd.BlockAbsorbed + "）" : "");
+
+                PlaySfx(SfxId.Hurt, 1f);
             }
             else
             {
@@ -173,6 +196,11 @@ public sealed class CombatPresenter
 
                 LastLine = NameOf(dd.TargetId) + " 受到 " + dd.Amount + " 点伤害"
                            + (dd.BlockAbsorbed > 0 ? "（护甲挡了 " + dd.BlockAbsorbed + "）" : "");
+
+                // 【一个容易听错的细节】伤害全被护甲吃掉时（Amount == 0），
+                // 该响的是"铛"而不是"砰" —— 否则玩家会以为自己打空了。
+                bool fullyBlocked = dd.Amount <= 0 && dd.BlockAbsorbed > 0;
+                PlaySfx(fullyBlocked ? SfxId.Block : SfxId.Hit, fullyBlocked ? 0.55f : 0.9f);
             }
             return;
         }
@@ -180,6 +208,9 @@ public sealed class CombatPresenter
         if (evt is BlockGainedEvent bg)
         {
             LastLine = NameOf(bg.TargetId) + " 获得 " + bg.Amount + " 点护甲";
+
+            bool self = st != null && bg.TargetId == st.Player.Id;
+            PlaySfx(SfxId.Block, self ? 0.8f : 0.4f);
             return;
         }
 
@@ -193,6 +224,8 @@ public sealed class CombatPresenter
         {
             if (st != null && he.TargetId == st.Player.Id) PlayerHp += he.Amount;
             LastLine = "回复 " + he.Amount + " 点生命";
+
+            PlaySfx(SfxId.Heal, 0.7f);
             return;
         }
 
@@ -205,12 +238,23 @@ public sealed class CombatPresenter
             if (view != null) view.Die();     // 倒伏 + 淡出，而不是跟"挨了一拳"长得一样的闪白
 
             LastLine = NameOf(ed.CombatantId) + " 被击败";
+
+            PlaySfx(SfxId.EnemyDie, 0.9f);
+            return;
+        }
+
+        if (evt is CardsDrawnEvent cd)
+        {
+            // 一次抽 5 张只有一条事件 —— 播一声，不是五声
+            PlaySfx(SfxId.Draw, 0.6f);
             return;
         }
 
         if (evt is CombatEndedEvent ce)
         {
             LastLine = ce.Outcome == CombatOutcome.Victory ? "★ 战斗胜利" : "✖ 战斗失败";
+
+            PlaySfx(ce.Outcome == CombatOutcome.Victory ? SfxId.Victory : SfxId.Defeat, 1f);
             return;
         }
 

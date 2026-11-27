@@ -31,6 +31,7 @@ namespace Yx3d.Logic
         {
             if (spec == null) return false;
             if (spec.IsIntrinsic) return false;
+            if (!spec.Droppable) return false;     // S92：诅咒遗物只从事件里买
             if (owned == null) return true;
 
             for (int i = 0; i < owned.Count; i++)

@@ -30,8 +30,15 @@ namespace Yx3d.Data
 
         public bool HasStatus;
 
+        /// <summary>
+        /// 字符串参数（S92）。目前只有 Kind = GainRelicById 用：要发的那件遗物 id。
+        /// 资产里空串 = 没有字符串参数。
+        /// </summary>
+        public string Payload = string.Empty;
+
         public EffectSpec ToSpec()
         {
+            if (!string.IsNullOrEmpty(Payload)) return new EffectSpec(Kind, Payload);
             return HasStatus
                 ? new EffectSpec(Kind, Status, Magnitude)
                 : new EffectSpec(Kind, Magnitude);
@@ -67,6 +74,9 @@ namespace Yx3d.Data
                  "填 CardPoolDef 的 Id。留空 = 这张牌不是发现牌。")]
         public string DiscoverPoolId;
 
+        /// <summary>卡面额外说明（S92：诅咒遗物的代价）。空串 = 没有。</summary>
+        public string Note = string.Empty;
+
         [Header("插画")]
         [Tooltip("这张卡的卡面插画。留空时按约定找 Resources/Cards/<卡id>，最后才退回默认图。")]
         public Sprite Art;
@@ -97,6 +107,7 @@ namespace Yx3d.Data
             CardSpec spec = new CardSpec(Id, DisplayName, Cost, Category, Type, Target, effects);
             spec.UpgradedIntoId = UpgradedIntoId;
             spec.DiscoverPoolId = DiscoverPoolId;
+            spec.Note = Note;
             return spec;
         }
 

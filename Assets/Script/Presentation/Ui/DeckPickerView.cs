@@ -48,6 +48,27 @@ public class DeckPickerView : MonoBehaviour
     private int _builtPage = -1;
     private int _page;
 
+    // ——— 悬浮对照板（S70）———
+    //
+    // 【为什么是两张真卡，不是一段文字】升级后的那张牌在数据层本来就是一张完整的 CardSpec
+    // （`UpgradedIntoId` 指向它，升级面板的候选也只收"有升级版"的牌）。既然有现成的卡面组件，
+    // 就没理由把"9 点伤害"降格成一行文本 —— 玩家想知道的是"这张牌会变成什么样"，
+    // 而不是"两个数字差多少"。并排两张真卡，费用/类型/美术/描述全都自带。
+    private const float CompareW = 460f;
+    private const float CompareH = 336f;
+    private const float CompareBottom = 26f;
+
+    /// <summary>两卡中心距（卡宽 190 + 间隙 56）的一半 —— 左右对称摆在中间。</summary>
+    private const float CompareHalfStep = 123f;
+
+    private RectTransform _contentRt;
+    private RectTransform _compareRt;
+    private CardView _cardNow;
+    private CardView _cardNext;
+    private Text _labelNow;
+    private Text _labelNext;
+    private int _hoverIndex = -1;
+
     public static DeckPickerView Create(Transform parent)
     {
         GameObject go = new GameObject("DeckPicker", typeof(RectTransform));
@@ -88,8 +109,11 @@ public class DeckPickerView : MonoBehaviour
 
         _blurbText = UiKit.Label("Blurb", panel, 14, FontStyle.Normal, TextAnchor.UpperLeft,
                                  new Color(0.72f, 0.72f, 0.76f));
-        UiKit.Place(_blurbText.rectTransform, 28f, 50f, PanelW - 56f, 40f);
+        // 高度给到 56（原来是 40）：升级模式下末尾那句"悬停可看对照"可能让它折成两行。
+        // 网格从 GridY=116 开始，56 高的框底边在 106 —— 还留 10px 余量。
+        UiKit.Place(_blurbText.rectTransform, 28f, 50f, PanelW - 56f, 56f);
         _blurbText.horizontalOverflow = HorizontalWrapMode.Wrap;
+        _blurbText.verticalOverflow = VerticalWrapMode.Overflow;
 
         _gridRt = UiKit.Rect("Grid", panel);
         UiKit.Place(_gridRt, 0f, GridY, PanelW, TileH * 2 + GapY + 40f);
@@ -104,7 +128,77 @@ public class DeckPickerView : MonoBehaviour
         _cancelText = cancelBg.GetComponentInChildren<Text>();
 
         _root = content.gameObject;
+
+        BuildCompare(content);
         _root.SetActive(false);
+    }
+
+    /// <summary>
+    /// 悬浮对照板（S70）。**最后创建** = 画在最上层（Unity 的 UI 顺序就是 hierarchy 顺序）。
+    ///
+    /// 【为什么不在卡面上把两段字挤在一起】牌面文字区只有 102 px 高，"升级后 + 现在"
+    /// 两段必须降到 11 号字才塞得下 —— 那是"为了让所有信息同时在场"牺牲了可读性。
+    /// 而玩家看一张牌的时候，眼睛只需要盯这一张：悬浮给他一块大得多的空间，
+    /// 还能把**变化的行**单独标出来（这是挤在卡面上做不到的）。
+    /// </summary>
+    private void BuildCompare(RectTransform content)
+    {
+        _contentRt = content;
+
+        _compareRt = UiKit.Rect("Compare", content);
+        _compareRt.anchorMin = new Vector2(0.5f, 0.5f);
+        _compareRt.anchorMax = new Vector2(0.5f, 0.5f);
+        _compareRt.pivot = new Vector2(0f, 1f);        // 左上角对着锚点，方便"挂在指针右下"
+        _compareRt.sizeDelta = new Vector2(CompareW, CompareH);
+
+        // 【一整组都不吃射线】它盖在卡砖上，能吃射线就会让"点看起来在牌上"的位置点空。
+        // 用 CanvasGroup 而不是逐个关 raycastTarget：CardView 内部自带一块命中板，
+        // 逐个关容易漏一个，而漏掉的那一个就正好是最上面那块。
+        CanvasGroup group = _compareRt.gameObject.AddComponent<CanvasGroup>();
+        group.blocksRaycasts = false;
+        group.interactable = false;
+
+        Image bg = UiKit.Panel("Bg", _compareRt, 12, new Color(0.06f, 0.06f, 0.09f, 0.98f));
+        UiKit.Stretch(bg.rectTransform);
+        UiKit.Edge("Edge", _compareRt, 12, 2, new Color(0.88f, 0.76f, 0.42f, 0.55f));
+
+        _labelNow = UiKit.Label("LabelNow", _compareRt, 13, FontStyle.Bold, TextAnchor.MiddleCenter,
+                                new Color(0.66f, 0.66f, 0.72f));
+        UiKit.Place(_labelNow.rectTransform, 0f, 12f, CompareW * 0.5f, 22f);
+        _labelNow.text = "现在";
+
+        _labelNext = UiKit.Label("LabelNext", _compareRt, 13, FontStyle.Bold, TextAnchor.MiddleCenter,
+                                 new Color(0.92f, 0.79f, 0.44f));
+        UiKit.Place(_labelNext.rectTransform, CompareW * 0.5f, 12f, CompareW * 0.5f, 22f);
+        _labelNext.text = "升级后";
+
+        // 中间那个箭头：两列各占一半，箭头骑在中缝上
+        Text arrow = UiKit.Label("Arrow", _compareRt, 22, FontStyle.Bold, TextAnchor.MiddleCenter,
+                                 new Color(0.92f, 0.79f, 0.44f, 0.85f));
+        UiKit.Place(arrow.rectTransform, CompareW * 0.5f - 24f, CompareH * 0.5f - 12f, 48f, 30f);
+        arrow.text = "→";
+
+        // 卡面组件复用战斗手牌那一套（190×264，自带名称/费用/类型/美术/描述）。
+        // 先传空：构造要求 card/spec，而此刻还不知道要显示哪张牌（hover 时才填）。
+        // CardPalette.Accent(null) 是灰色兜底，不会炸。
+        _cardNow = CardView.Create(_compareRt, null, null, null);
+        PlaceCompareCard(_cardNow, -CompareHalfStep);
+
+        _cardNext = CardView.Create(_compareRt, null, null, null);
+        PlaceCompareCard(_cardNext, CompareHalfStep);
+
+        _compareRt.gameObject.SetActive(false);
+    }
+
+    /// <summary>
+    /// 把一张卡摆进对照板。
+    /// 【为什么要 SetTarget + SnapToTarget】CardView.Update 每帧把 anchoredPosition
+    /// lerp 回它自己的 `_slotPos`（默认 (0,0)）—— 只设 anchoredPosition 会被下一帧拽回原点。
+    /// </summary>
+    private static void PlaceCompareCard(CardView card, float x)
+    {
+        card.SetTarget(new Vector2(x, CompareBottom), 0f, 0f, 1f);
+        card.SnapToTarget();
     }
 
     private Image MakeButton(RectTransform panel, float x, float w, string label, Action onClick)
@@ -135,7 +229,10 @@ public class DeckPickerView : MonoBehaviour
         bool open = session != null;
 
         if (_root != null && _root.activeSelf != open) _root.SetActive(open);
-        if (!open) { _page = 0; _builtSession = null; _builtPage = -1; return; }
+
+        // 【必须显式收】_compare 是 content 的子物体，_root 关掉时它只是"被一起关"，
+        // activeSelf 仍是 true —— 下次面板打开会连上上一次那张牌的对照板一起弹出来。
+        if (!open) { _page = 0; _builtSession = null; _builtPage = -1; HideCompare(); return; }
 
         // 没得选：Enter 里已经 Cancel 过（挂起位清了），这里只负责把面板关掉。
         if (session.IsEmpty) { modal.Finish(); return; }
@@ -150,7 +247,12 @@ public class DeckPickerView : MonoBehaviour
         }
 
         _titleText.text = session.Title;
-        _blurbText.text = session.Blurb;
+
+        // 【为什么要加这句提示】悬浮是个"藏着"的交互 —— 不给提示的话，
+        // 玩家只会看到卡面写着现在的数值，根本不知道还能看升级后的。
+        // 只有升级模式加：删牌没有"之后"，那是纯噪音。
+        _blurbText.text = session.Blurb
+                          + (session.Purpose == DeckPickPurpose.Upgrade ? "　鼠标悬停在牌上可看升级前后对照。" : "");
 
         // 【措辞要跟后果一致】删牌是**付过钱**的，放弃等于钱白花 —— 必须写出来。
         // 升级是白得的，写"放弃"就够了。
@@ -171,6 +273,10 @@ public class DeckPickerView : MonoBehaviour
 
     private void Rebuild(DeckPickSession session)
     {
+        // 砖全都要重建 —— 旧的悬浮探针会跟着一起没，但**不会**收到 OnPointerExit。
+        // 所以这里必须主动收一次，否则翻页后对照板会停在上一次那张牌上。
+        HideCompare();
+
         for (int i = _gridRt.childCount - 1; i >= 0; i--) Destroy(_gridRt.GetChild(i).gameObject);
 
         int start = _page * PageSize;
@@ -193,6 +299,16 @@ public class DeckPickerView : MonoBehaviour
             Button btn = tileBg.gameObject.AddComponent<Button>();
             btn.targetGraphic = tileBg;
             btn.onClick.AddListener(delegate { OnPicked(deckIndex); });
+
+            // 【为什么挂在 tileBg 上，而不是外面那层空 RectTransform】EventSystem 派发
+            // pointerEnter 时只调**最近的**那个实现了该接口的 GameObject（GetEventHandler
+            // 从命中点向上找第一个），而 Button 本身就是 IPointerEnterHandler ——
+            // 它挡在外面，挂在父节点上的探针永远收不到事件。同一 GameObject 上的多个
+            // 实现者则会被**全部**调用（Execute 遍历该物体的全部组件），所以必须同层。
+            DeckTileHover hover = tileBg.gameObject.AddComponent<DeckTileHover>();
+            hover.DeckIndex = deckIndex;
+            hover.Entered = OnTileHover;
+            hover.Exited = HideCompare;
         }
 
         _builtSession = session;
@@ -273,6 +389,9 @@ public class DeckPickerView : MonoBehaviour
         UiKit.Place(effectText.rectTransform, 14f, 168f, TileW - 28f, TileH - 178f);
         effectText.horizontalOverflow = HorizontalWrapMode.Wrap;
         effectText.verticalOverflow = VerticalWrapMode.Truncate;
+
+        // 卡面只写"现在"的效果，和删牌模式一模一样（S70）。
+        // "升级后会变成什么"搬到了悬浮对照板 —— 见 BuildCompare 里的理由。
         effectText.text = spec != null ? CardText.Detailed(spec) : "";
     }
 
@@ -297,5 +416,99 @@ public class DeckPickerView : MonoBehaviour
 
         if (_flow.DeckPick.Session != null) _flow.DeckPick.Session.Cancel();
         _flow.DeckPick.Finish();
+    }
+
+    // ——— 悬浮对照板（S70）———
+
+    /// <summary>
+    /// 指针进到某块卡砖上。
+    ///
+    /// 【只在"升级"模式下弹】删牌模式没有"之后"这回事，弹一块写着「这张牌没有升级版」的
+    /// 板子只是噪音。删牌时卡面本来就写着完整效果，够看了。
+    /// </summary>
+    private void OnTileHover(int deckIndex)
+    {
+        if (_flow == null || _flow.DeckPick == null || _flow.Library == null) return;
+
+        DeckPickSession session = _flow.DeckPick.Session;
+        if (session == null || session.Purpose != DeckPickPurpose.Upgrade) return;
+        if (deckIndex < 0 || deckIndex >= _flow.Run.Deck.Count) return;
+
+        string cardId = _flow.Run.Deck[deckIndex];
+
+        CardSpec spec;
+        if (!_flow.Library.TryGet(cardId, out spec) || spec == null) return;
+
+        if (_hoverIndex == deckIndex && _compareRt.gameObject.activeSelf)
+        {
+            PlaceCompare();       // 同一张牌重复进入：只挪位置，不重算内容
+            return;
+        }
+
+        CardSpec upgraded = null;
+        if (!string.IsNullOrEmpty(spec.UpgradedIntoId))
+        {
+            _flow.Library.TryGet(spec.UpgradedIntoId, out upgraded);
+        }
+
+        // 【查不到升级版就不弹】候选表只收「有 UpgradedIntoId」的牌，所以正常情况下
+        // 这里不会走到。真走到了说明数据表漏配 —— 此时宁可什么都不显示，
+        // 也不要并排摆两张一模一样的牌（那会让人以为"升级没效果"）。
+        if (upgraded == null) { HideCompare(); return; }
+
+        _hoverIndex = deckIndex;
+
+        // 【美术按"牌"不按"等级"】strike_plus 没有自己的图，Resolve 会落到默认卡图；
+        // 而右边那张应该是"同一张牌变强了"，不是"另一张牌"。所以两张都用基础卡的图。
+        Sprite art = _art != null ? _art(cardId) : null;
+
+        _cardNow.SetCard(new CardInstance(0, cardId), spec, art);
+        _cardNext.SetCard(new CardInstance(0, spec.UpgradedIntoId), upgraded, art);
+
+        _compareRt.gameObject.SetActive(true);
+        PlaceCompare();
+    }
+
+    private void HideCompare()
+    {
+        _hoverIndex = -1;
+        if (_compareRt != null && _compareRt.gameObject.activeSelf) _compareRt.gameObject.SetActive(false);
+    }
+
+    /// <summary>
+    /// 挂在指针右下（放不下就翻到左侧/上方），并夹在屏幕内。
+    /// 用 ScreenPointToLocalPointInRectangle 而不用 mousePosition 直接换算：
+    /// 后者要自己乘除 CanvasScaler 的 scaleFactor，而那是随时会被改的参数。
+    /// </summary>
+    private void PlaceCompare()
+    {
+        if (_contentRt == null) return;
+
+        Vector2 local;
+        if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                _contentRt, Input.mousePosition, null, out local)) return;
+
+        Vector2 size = _compareRt.sizeDelta;
+        float halfW = _contentRt.rect.width * 0.5f;
+        float halfH = _contentRt.rect.height * 0.5f;
+
+        const float gap = 18f;
+        const float margin = 16f;
+
+        Vector2 pos = local + new Vector2(gap, -14f);        // 左上角落在指针右下
+
+        if (pos.x + size.x > halfW - margin) pos.x = local.x - gap - size.x;
+        if (pos.y - size.y < -halfH + margin) pos.y = local.y + size.y + 14f;
+
+        // 两侧都放不下（极窄屏）时，宁可压住一点也不能出界
+        float minX = -halfW + margin;
+        float maxX = halfW - margin - size.x;
+        pos.x = maxX < minX ? minX : Mathf.Clamp(pos.x, minX, maxX);
+
+        float maxY = halfH - margin;
+        float minY = -halfH + margin + size.y;
+        pos.y = maxY < minY ? maxY : Mathf.Clamp(pos.y, minY, maxY);
+
+        _compareRt.anchoredPosition = pos;
     }
 }

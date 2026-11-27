@@ -16,6 +16,8 @@ MonoBehaviour:
   DisplayName: "\u78E8\u65E7\u7684\u62A4\u8EAB\u7B26"
   Description: "\u6700\u5927\u751F\u547D +12"
   IsIntrinsic: 0
+  Droppable: 1
+  HostDriven: 0
   Stats:
   - Kind: 0
     Mode: 0

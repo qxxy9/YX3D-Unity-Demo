@@ -12,18 +12,23 @@
 // 意图是"这回合会发生什么"，它只有一个真相来源：逻辑层的 EnemyIntentPreview。
 // 两者不同步的那一帧（比如刚挨完打、下回合还没开始）显示的仍然是正确的组合。
 //
-// 【这块 UI 不接管点击】牌的目标选择走 3D 射线（UiRoot 文件头解释过为什么），
-// 名牌如果 raycastTarget = true 会挡住那条射线 —— 于是"点敌人身上的名字打不到敌人"。
+// 【这块 UI 从 S51 起接管点击】牌的目标选择走 3D 射线（UiRoot 文件头解释过为什么），
+// 名牌一旦可命中就会挡住那条射线。所以**接管之后必须自己转发**：
+// 点名牌 = 选中这只敌人（EnemyPlateClick → CardBoardView.TryPickTargetFromUi）。
+// 不转发的话，敌人头顶会多出一块"看得见、点不动"的死区 —— 比不能悬停更糟。
 
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Yx3d.Logic;
 using Yx3d.Orchestration;
 
 public class EnemyPlateView : MonoBehaviour
 {
-    private const float PlateW = 220f;
+    // 【S56】宽度只允许有一个定义来源 —— 见 EnemyPlateMath 的文件头。
+    // 之前血条槽用 PlateW - 20、填充用 PlateW - 4，满血时戳出槽外 16 px。
+    private const float PlateW = EnemyPlateMath.PlateW;
     private const float PlateH = 74f;
 
     /// <summary>名牌底边离立牌顶边的高度（像素）。0 会贴在一起，看起来像长在头上。</summary>
@@ -40,7 +45,14 @@ public class EnemyPlateView : MonoBehaviour
     private static readonly Color DebuffColor = new Color(0.48f, 0.33f, 0.66f);
     private static readonly Color MixedColor = new Color(0.30f, 0.30f, 0.34f);
 
+    /// <summary>整层的射线开关（S59）。选牌模态期间要关掉 —— 见 SetInteractive。</summary>
+    private CanvasGroup _rootGroup;
+    private bool _interactive = true;
+
     private GameFlow _flow;
+
+    /// <summary>点名牌时要转发的目标选择入口（S51）。可能为 null —— 那时点击不做事。</summary>
+    private CardBoardView _board;
     private CombatPresenter _presenter;
     private IList<EnemyView> _views;
 
@@ -60,10 +72,12 @@ public class EnemyPlateView : MonoBehaviour
         public GameObject Root;
         public RectTransform Rt;
         public Image Chip;
+        public Image ChipIcon;
         public Text ChipText;
         public Text Name;
         public Text Hp;
         public RectTransform Fill;
+        public StatusChipsView Status;
     }
 
     public static EnemyPlateView Create(Transform parent)
@@ -89,8 +103,10 @@ public class EnemyPlateView : MonoBehaviour
 
         _root = (RectTransform)transform;
         UiKit.Stretch(_root);
-        // 整层不接射线：见文件头最后一段
-        _root.gameObject.AddComponent<CanvasGroup>().blocksRaycasts = false;
+        // 整层接射线：状态 chip 要能悬停出说明（见文件头最后一段，
+        // 代价是必须把点击转发给目标选择，否则名牌会变成死区）。
+        _rootGroup = _root.gameObject.AddComponent<CanvasGroup>();
+        _rootGroup.blocksRaycasts = true;
     }
 
     private void Update()
@@ -259,14 +275,27 @@ public class EnemyPlateView : MonoBehaviour
 
     private void UpdatePlate(Plate plate, EnemyReadout readout, CombatState state)
     {
+        CombatantState enemy = FindCombatant(state, readout.Id);
+
+        // 【自身状态】和"意图"是两件不同的事：
+        //   意图 = 它这回合要给你上什么（攻击 9 / 虚弱 2）
+        //   自身 = 它自己现在身上有什么（荆棘 3 / 力量 2）
+        // 少了后者，"打它为什么我自己掉血""它的伤害为什么变高"只能靠猜 ——
+        // 而棘刺这类机制最需要被看见的恰恰是"打它会疼"这个前提。
+        // 放在名字行（名字最多四五字，有余量），血条数字保持干净可读。
         plate.Name.text = readout.Name;
+
+        // 状态（荆棘 / 力量 / 虚弱 / 易伤 …）改由 chip 行显示（S51）：
+        // 以前只有「荆棘 3 · 力量 2」两项拼在名字后面，虚弱/易伤/加固完全看不见。
+        if (plate.Status != null) plate.Status.Refresh(enemy);
+
         plate.Hp.text = readout.Hp + " / " + readout.MaxHp;
 
         float ratio = readout.MaxHp > 0 ? Mathf.Clamp01((float)readout.Hp / readout.MaxHp) : 0f;
-        plate.Fill.sizeDelta = new Vector2((PlateW - 4f) * ratio, 6f);
+        // 【S56 修】原来写 (PlateW - 4f) * ratio = 216 * ratio，而槽只有 200 宽。
+        plate.Fill.sizeDelta = new Vector2(EnemyPlateMath.FillWidth(ratio), 6f);
 
         // ——— 意图 ———
-        CombatantState enemy = FindCombatant(state, readout.Id);
         EnemyIntent intent = enemy != null ? state.PreviewIntent(enemy, _flow.Library) : EnemyIntent.None;
 
         if (!intent.Exists)
@@ -275,16 +304,30 @@ public class EnemyPlateView : MonoBehaviour
             return;
         }
 
-        string text;
+        string iconKey, shortText, fullText;
         Color color;
-        Describe(intent, out text, out color);
+        Describe(intent, out iconKey, out shortText, out fullText, out color);
+
+        Sprite icon = StatusIconLibrary.ForIntent(iconKey);
+        string text = icon != null ? shortText : fullText;
 
         if (!plate.Chip.gameObject.activeSelf) plate.Chip.gameObject.SetActive(true);
 
         plate.Chip.color = color;
         plate.ChipText.text = text;
 
-        float chipW = Mathf.Clamp(24f + text.Length * 14f, 76f, 196f);
+        if (plate.ChipIcon != null)
+        {
+            plate.ChipIcon.enabled = icon != null;
+            if (icon != null) plate.ChipIcon.sprite = icon;
+        }
+
+        // 有图标时给文字左侧让出 21px（图标 20 + 3 边距）
+        RectTransform chipTextRt = plate.ChipText.rectTransform;
+        chipTextRt.offsetMin = new Vector2(icon != null ? 21f : 2f, 0f);
+        chipTextRt.offsetMax = new Vector2(-2f, 0f);
+
+        float chipW = Mathf.Clamp(24f + text.Length * 14f + (icon != null ? 18f : 0f), 76f, 210f);
         plate.Chip.rectTransform.sizeDelta = new Vector2(chipW, 26f);
         plate.Chip.rectTransform.anchoredPosition = new Vector2((PlateW - chipW) * 0.5f, 0f);
     }
@@ -293,41 +336,61 @@ public class EnemyPlateView : MonoBehaviour
     /// 意图文案。多段伤害写成 "2×3"（每段已含力量）；同时有攻/防/减益时用 · 连起来。
     /// 颜色按"最该被注意的那一项"给：会掉血 → 红；只加甲 → 蓝；只挂状态 → 紫。
     /// </summary>
-    private static void Describe(EnemyIntent intent, out string text, out Color color)
+    /// <summary>
+    /// 意图文案。输出**两份**：
+    ///   shortText —— 有图标时用（"9" / "2×3" / "9 · 虚弱 2"），省掉"攻击/防御"四个字
+    ///   fullText  —— 图标缺失时用（"攻击 9"），保证任何情况下都读得懂
+    /// 图标 key 按"最该被注意的那一项"取：会掉血 → attack；只加甲 → defend；只挂状态 → debuff。
+    /// </summary>
+    private static void Describe(EnemyIntent intent, out string iconKey,
+                                 out string shortText, out string fullText, out Color color)
     {
-        List<string> parts = new List<string>(3);
+        iconKey = intent.IsAttack ? "attack" : (intent.IsDefend ? "defend" : "debuff");
+
+        List<string> shortParts = new List<string>(3);
+        List<string> fullParts = new List<string>(3);
 
         if (intent.Damage > 0)
         {
-            parts.Add(intent.Hits > 1
+            string dmg = intent.Hits > 1
                 ? intent.Hits + " × " + (intent.Damage / intent.Hits)
-                : "攻击 " + intent.Damage);
+                : intent.Damage.ToString();
+            shortParts.Add(dmg);
+            fullParts.Add("攻击 " + dmg);
         }
 
-        if (intent.Block > 0) parts.Add("防御 " + intent.Block);
+        if (intent.Block > 0)
+        {
+            shortParts.Add(intent.Block.ToString());
+            fullParts.Add("防御 " + intent.Block);
+        }
 
         for (int i = 0; i < intent.Debuffs.Count; i++)
         {
-            parts.Add(StatusName(intent.Debuffs[i].Kind) + " " + intent.Debuffs[i].Stacks);
+            string debuff = StatusName(intent.Debuffs[i].Kind) + " " + intent.Debuffs[i].Stacks;
+            shortParts.Add(debuff);
+            fullParts.Add(debuff);
         }
 
-        text = string.Join(" · ", parts.ToArray());
+        shortText = string.Join(" · ", shortParts.ToArray());
+        fullText = string.Join(" · ", fullParts.ToArray());
 
         if (intent.IsAttack) color = intent.IsDefend || intent.HasDebuff ? MixedColor : AttackColor;
         else if (intent.IsDefend) color = DefendColor;
         else color = DebuffColor;
     }
 
+    /// <summary>
+    /// 状态显示名。**查状态表，不在界面层维护第二份**。
+    ///
+    /// 【S52 收口】这里原先有一份 switch，default 返回 kind.ToString() ——
+    /// 加新状态时若忘了补这一行，意图里就会冒出 `Fortify` 这种英文枚举名。
+    /// 而状态表（StatusCatalog）是唯一权威：它有项就有名，没项会当场抛异常
+    /// （不是静默显示英文），所以漏项在开发期就暴露。
+    /// </summary>
     private static string StatusName(StatusKind kind)
     {
-        switch (kind)
-        {
-            case StatusKind.Strength: return "力量";
-            case StatusKind.Vulnerable: return "易伤";
-            case StatusKind.Weak: return "虚弱";
-            case StatusKind.Deferred: return "延迟";
-            default: return kind.ToString();
-        }
+        return StatusCatalog.NameOf(kind);
     }
 
     // ————————————————————————————————————————————————
@@ -355,6 +418,13 @@ public class EnemyPlateView : MonoBehaviour
         UiKit.Anchor(plate.Chip.rectTransform, 0f, 1f, new Vector2((PlateW - 76f) * 0.5f, 0f), new Vector2(76f, 26f));
         UiKit.Edge("Edge", plate.Chip.transform, 8, 2, new Color(1f, 1f, 1f, 0.22f));
 
+        // 意图图标（S51）：形状 = 攻击/防御/减益，文字只剩数值
+        Image chipIcon = UiKit.Rect("Icon", plate.Chip.transform).gameObject.AddComponent<Image>();
+        chipIcon.preserveAspect = true;
+        chipIcon.raycastTarget = false;
+        UiKit.Anchor(chipIcon.rectTransform, 0f, 0.5f, new Vector2(3f, 0f), new Vector2(20f, 20f));
+        plate.ChipIcon = chipIcon;
+
         plate.ChipText = UiKit.Label("Text", plate.Chip.transform, 15, FontStyle.Bold,
                                      TextAnchor.MiddleCenter, Color.white);
         UiKit.Stretch(plate.ChipText.rectTransform);
@@ -368,7 +438,7 @@ public class EnemyPlateView : MonoBehaviour
         UiKit.Place(plate.Hp.rectTransform, 110f, 24f, 100f, 20f);
 
         Image track = UiKit.Panel("Track", rt, 4, new Color(0.14f, 0.14f, 0.17f, 0.95f));
-        UiKit.Place(track.rectTransform, 10f, 46f, PlateW - 20f, 8f);
+        UiKit.Place(track.rectTransform, EnemyPlateMath.TrackInset, 46f, EnemyPlateMath.TrackW, 8f);
 
         Image fill = UiKit.Panel("Fill", track.transform, 3, new Color(0.80f, 0.28f, 0.24f));
         RectTransform fillRt = fill.rectTransform;
@@ -376,11 +446,54 @@ public class EnemyPlateView : MonoBehaviour
         fillRt.anchorMax = new Vector2(0f, 0.5f);
         fillRt.pivot = new Vector2(0f, 0.5f);
         fillRt.anchoredPosition = new Vector2(2f, 0f);
-        fillRt.sizeDelta = new Vector2((PlateW - 20f) * 1f - 4f, 6f);
+        fillRt.sizeDelta = new Vector2(EnemyPlateMath.FillWidth(1f), 6f);
         plate.Fill = fillRt;
+
+        // ——— 状态 chip 行（S51）：挂在牌**下方**，紧贴牌底 ———
+        // 为什么不放进牌里：牌内 56 px 已被 意图 / 名字 / 血条 占满，硬塞会挤成一团。
+        // 牌下方是敌人立绘顶部，chip 用半透明深底压上去仍然清楚。
+        GameObject statusAnchor = new GameObject("StatusAnchor", typeof(RectTransform));
+        statusAnchor.transform.SetParent(rt, false);
+        RectTransform statusRt = (RectTransform)statusAnchor.transform;
+        statusRt.anchorMin = new Vector2(0f, 0f);
+        statusRt.anchorMax = new Vector2(0f, 0f);
+        statusRt.pivot = new Vector2(0f, 1f);
+        statusRt.anchoredPosition = new Vector2(10f, -4f);
+        statusRt.sizeDelta = new Vector2(PlateW - 20f, 22f);
+
+        // interactive = true：状态 chip 可悬停出说明（名牌整体已可命中，见文件头）
+        plate.Status = StatusChipsView.Create(statusRt, PlateW - 20f, true, false);
+
+        // 点击转发：点名牌（含 chip）等于选中这只敌人
+        EnemyPlateClick click = root.AddComponent<EnemyPlateClick>();
+        click.Plates = this;
+        click.CombatantId = id;
 
         _plates[id] = plate;
         return plate;
+    }
+
+    /// <summary>
+    /// 开关整层的射线（S59）。
+    ///
+    /// 【为什么需要】名牌为了状态 chip 能悬停，是可命中的（blocksRaycasts = true）。
+    /// 而它盖在屏幕中部 —— 选牌时玩家要点手牌，名牌如果压在手牌上方就会把点击吃掉。
+    /// 选牌期间关掉它，既提不到"点不中牌"，也不会误触目标选择（那时根本不该选敌人）。
+    /// </summary>
+    public void SetInteractive(bool value)
+    {
+        if (_interactive == value) return;
+
+        _interactive = value;
+        if (_rootGroup != null) _rootGroup.blocksRaycasts = value;
+    }
+
+    /// <summary>由宿主接线：点名牌时把选中转发给牌桌。</summary>
+    public void SetBoard(CardBoardView board) { _board = board; }
+
+    internal void OnPlateClicked(string combatantId)
+    {
+        if (_board != null) _board.TryPickTargetFromUi(combatantId);
     }
 
     private void HideAll()
@@ -408,5 +521,22 @@ public class EnemyPlateView : MonoBehaviour
             if (state.Enemies[i].Id == id) return state.Enemies[i];
         }
         return null;
+    }
+}
+
+/// <summary>
+/// 敌人名牌的点击转发。
+/// 【为什么单独成文件外的组件】uGUI 的事件接口必须挂在**那个 GameObject** 上，
+/// 而名牌是运行时按需创建的 —— 只能在创建时 AddComponent。
+/// </summary>
+public sealed class EnemyPlateClick : MonoBehaviour, IPointerClickHandler
+{
+    public EnemyPlateView Plates;
+    public string CombatantId;
+
+    public void OnPointerClick(PointerEventData eventData)
+    {
+        if (eventData.button != PointerEventData.InputButton.Left) return;
+        if (Plates != null) Plates.OnPlateClicked(CombatantId);
     }
 }

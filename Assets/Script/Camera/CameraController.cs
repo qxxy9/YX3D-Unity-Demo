@@ -24,7 +24,7 @@ using UnityEngine;
 /// 3 米外站在地上 —— 它整个人比视线低半米多。**完全平视的话，敌人的中心正好落在
 /// 手牌顶沿**（按 FOV 60 估算约 y=353，手牌顶约 y=350），也就是下半身全被牌挡住。
 /// 所以这里默认把注视点压低一点（aimHeightOffset = -0.2），换来敌人整体上移、完整露在牌上方。
-/// 想要完全平视就把它设为 0，但要把敌人挪远（enemySpawnDistance 3 → 5 米左右）
+/// 想要完全平视就把它设为 0，但要把敌人挪远（MarkerStyle.rowForwardOffset 2.2 → 4 米左右）
 /// 否则敌人会藏进手牌后面 —— 这两个参数是一件事的两半，别只改一个。
 ///
 /// 锁定期间本脚本**仍然不写 PlayerData**：朝向由 transform 自己承载（插值起点就是
@@ -40,10 +40,13 @@ public class CameraController : MonoBehaviour
     [Tooltip("眼睛相对角色原点的高度。角色是 1 单位高的方块，0.8 刚好在顶面之上。")]
     [SerializeField] private float eyeHeight = 0.8f;
 
+    /// <summary>撞墙时的一次性镜头偏移，LateUpdate 里每帧衰减回零。</summary>
+    private Vector3 _nudge;
+
     [Header("战斗锁定")]
     [Tooltip("注视点相对目标原点的垂直偏移。取负值 = 镜头略向下压，" +
              "敌人因此显示在屏幕偏上，给下方手牌让位。" +
-             "改成 0 就是完全平视 —— 但敌人 3 米外会被手牌挡住下半身，要同时调远 enemySpawnDistance。")]
+             "改成 0 就是完全平视 —— 但敌人 3 米外会被手牌挡住下半身，要同时调远 MarkerStyle.rowForwardOffset。")]
     [SerializeField] private float aimHeightOffset = -0.2f;
 
     [Tooltip("转向锁定目标的速度（1/s）。太小像抽搐，太大跟不上战斗节奏。")]
@@ -71,6 +74,17 @@ public class CameraController : MonoBehaviour
     /// 把镜头交给某个目标（战斗时锁向敌人）。传 null 解除锁定。
     /// 目标被销毁时这里会自然变成 null（Unity 重载了 ==），不需要额外清理。
     /// </summary>
+    /// <summary>
+    /// 撞墙时把镜头往外顶一下（世界空间的位移，通常传 -hit.normal * 0.06）。
+    ///
+    /// 【为什么不做成"屏幕震动"】震动是战斗里"掉血"的语汇。这里要表达的只是
+    /// "你撞到了东西"，幅度必须小到不会被误读成受伤，所以是位移不是抖屏。
+    /// </summary>
+    public void Nudge(Vector3 worldOffset)
+    {
+        _nudge += worldOffset;
+    }
+
     public void SetLookTarget(Transform target)
     {
         bool wasLocked = _lookTarget != null;
@@ -120,7 +134,13 @@ public class CameraController : MonoBehaviour
     {
         if (_player == null || player == null) return;
 
-        transform.position = player.position + Vector3.up * eyeHeight;
+        // 撞墙的轻推：一次性偏移，0.12 秒回落到 0。
+        // 只推相机不推玩家 —— 玩家被挡住是物理事实，这一下只是"手感确认"。
+        transform.position = player.position + Vector3.up * eyeHeight + _nudge;
+        if (_nudge.sqrMagnitude > 0.000001f)
+        {
+            _nudge = Vector3.MoveTowards(_nudge, Vector3.zero, Time.deltaTime * 0.9f);
+        }
 
         if (_lookTarget != null)
         {

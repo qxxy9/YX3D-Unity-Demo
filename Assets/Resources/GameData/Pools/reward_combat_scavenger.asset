@@ -1,0 +1,48 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 21b114a893d7c79408e787888fa30840, type: 3}
+  m_Name: reward_combat_scavenger
+  m_EditorClassIdentifier: 
+  Id: reward_combat_scavenger
+  Title: "\u6218\u5229\u54C1"
+  Description: "\u9ECF\u6DB2\u8FD8\u6302\u5728\u7532\u7247\u4E0A\u3002\u4F60\u53EF\u4EE5\u6311\u4E00\u4EF6\u5E26\u8D70\uFF0C\u4E5F\u53EF\u4EE5\u7A7A\u624B\u8D70\u5F00\u3002"
+  PickCount: 3
+  SkipCardId: skip_reward
+  Pool:
+  - charge
+  - corrode
+  - bandage
+  - quick_turn
+  - salvage
+  - echo
+  - hollow_ring
+  - ember
+  - nightwalk
+  - echo_page
+  - barb_shell
+  - powder_keg
+  - dredge
+  - recycle
+  - gamble
+  - forfeit
+  - refine
+  - survey
+  - empty_mag
+  - screech
+  - rummage
+  - patchwork
+  - whetstone
+  - sift
+  - junk_sling
+  - salvage_run
+  Destination: 1
+  SkipDestination: 3

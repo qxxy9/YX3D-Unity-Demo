@@ -23,6 +23,7 @@
 // 它没有逻辑后果（牌还没打出去），所以不属于 L1/L3，也就没资格进 CombatState。
 // 一旦打出，走的仍然是 PlayerActionQueue / CardChoiceQueue 这条意图通道。
 
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -44,6 +45,26 @@ public class CardBoardView : MonoBehaviour
 
     private int _selectedUid;
     private bool _awaitingTarget;
+
+    /// <summary>选牌模态（S58）：黑幕 + 进度 + 确认。</summary>
+    private HandPickOverlayView _pickOverlay;
+
+    /// <summary>从弃牌堆选一张的模态（S65）：把弃牌堆的牌摆出来点。</summary>
+    private DiscardPickOverlayView _discardOverlay;
+
+    /// <summary>敌人名牌（S59）：选牌期间要关掉它的射线，否则它会吃掉点手牌的点击。</summary>
+    private EnemyPlateView _plates;
+
+    /// <summary>这次选牌里玩家**盯上**的牌（还没提交）。UID 列表，最多到待办要求的张数。</summary>
+    private readonly List<int> _pickedUids = new List<int>();
+
+    /// <summary>打捞时展示的候选（弃牌堆去掉"刚打出的那张"，S65 修）。</summary>
+    private readonly List<CardInstance> _discardCandidates = new List<CardInstance>();
+
+    /// <summary>最近一次"操作被拒"的提示（S57）。显示 2.2 秒后自己消失。</summary>
+    private string _rejectLine;
+    private float _rejectLeft;
+    private int _lastRejectSeq;
     private EnemyView _hoveredEnemy;
 
     private CardView _dragCard;      // 正在被拖的那张（null = 没在拖）
@@ -91,6 +112,9 @@ public class CardBoardView : MonoBehaviour
     /// <summary>此刻是否在等玩家指一个目标（敌人视觉据此亮起来）。</summary>
     public bool AwaitingTarget { get { return _awaitingTarget; } }
 
+    /// <summary>由宿主接线（S59）：选牌模态期间要临时关掉名牌的射线。</summary>
+    public void SetPlates(EnemyPlateView plates) { _plates = plates; }
+
     /// <summary>
     /// 是否正在拖一张牌。宿主用它临时禁掉"按住左键转视角" ——
     /// 不然"按住左键拖牌"会顺手把镜头一起甩走。
@@ -131,6 +155,16 @@ public class CardBoardView : MonoBehaviour
         _hand = CardHandView.Create(root);
         _hand.CardClicked = OnCardClicked;
         _hand.CardRightClicked = OnCardRightClicked;
+
+        // 选牌模态（S58）。建在最后 = 面板在最上层；它内部把黑幕插到第 0 层，
+        // 于是手牌盖在黑幕之上（可见可点），而确认按钮盖在手牌之上（点得到）。
+        _pickOverlay = HandPickOverlayView.Create(transform);
+        _pickOverlay.Confirmed = OnConfirmPick;
+        // 【S60】不再接 Rejected：按钮不合法时直接不可点（interactable=false），
+        // 没有"点了被拒"这条路径 —— 也就没有需要解释的拒绝原因。
+
+        // 弃牌堆选取（S65）。同样建在最后，并在 SetState 里每帧校正层级。
+        _discardOverlay = DiscardPickOverlayView.Create(transform);
         _hand.CardDragBegan = OnCardDragBegan;
         _hand.CardDragged = OnCardDragged;
         _hand.CardDragEnded = OnCardDragEnded;
@@ -180,11 +214,22 @@ public class CardBoardView : MonoBehaviour
         CombatManager manager = _flow.Combat.Manager;
         bool combatLive = _flow.Combat.Active && manager != null && manager.State != null;
 
+        // 侦测"操作被拒"：逻辑层用自增序号通知，这里负责"显示 2.2 秒"这件事。
+        // 逻辑层不认识"秒"（纯 C#），时长归表现层定 —— 这条分工别反过来。
+        if (manager != null && manager.RejectSeq != _lastRejectSeq)
+        {
+            _lastRejectSeq = manager.RejectSeq;
+            ShowReject(manager.LastReject);
+        }
+
+        if (_rejectLeft > 0f) _rejectLeft -= Time.deltaTime;
+
         if (choice != null && choice.Active) SyncChoice(choice);
         else if (combatLive) SyncCombat(manager);
         else SyncIdle();
 
         SyncTargetHover();
+        RefreshHandPreview();
     }
 
     private void SyncCombat(CombatManager manager)
@@ -199,29 +244,135 @@ public class CardBoardView : MonoBehaviour
         // 一个属性有两处写，等于没有真源；调试时你会一直盯着没生效的那处。
         // 现在只在这里写，并把"表现还在播"也算进不可点。
         bool presentationIdle = manager.PresentationBusy == null || !manager.PresentationBusy();
+        bool picking = manager.HasPendingHandPick;
+        // 【S65】从弃牌堆选牌也是一个必须做完的模态，和选牌同等对待。
+        bool pickingPile = manager.HasPendingDiscardPick;
         bool canAct = manager.PlayerTurnActive && !manager.IsOver && presentationIdle;
 
         SetEndTurnVisible(true);
-        _endTurn.interactable = canAct;
+        // 选牌没完成时结束回合应该是灰的 —— 逻辑层也会拒（TurnPhases），
+        // 但"按钮还亮着、点了没反应"是最差的手感。
+        _endTurn.interactable = canAct && !picking && !pickingPile;
 
         _titleText.text = "";
-        _descText.text = Hint(canAct, state);
+
+        // 【S52】这里原来显示"点击一张牌选中它 / 现在点一个敌人 / 再点一次这张牌，打出"。
+        // 三句话都在描述一个**玩家一按就会明白**的操作，而它挂在屏幕中线偏上、16 px 灰字，
+        // 恰好压在敌人名牌与战场之间 —— 信息价值接近 0，遮挡代价却是实打实的。
+        // 状态本身是自明的：选中时卡会抬起、待选目标时敌人有高亮，不需要文字转述。
+        //
+        // 【S56 例外：选牌待办】"还要选 1 张"是**规则约束**，不是操作转述 ——
+        // 玩家必须知道还差几张、以及能不能少选，否则会以为是卡住了。
+        // 选牌模态接管提示：标题/进度/确认都在右侧那块面板上，中线不再重复说一遍。
+        // 只有"操作被拒"仍然走中线 —— 它是瞬时的，塞进面板会覆盖掉进度。
+        if (_rejectLeft > 0f) _descText.text = "<color=#F09595>⚠ " + _rejectLine + "</color>";
+        else _descText.text = "";
 
         CombatManager m = manager;
         _hand.SetArt(_art);
-        _hand.Sync(state.Hand, m.GetSpec,
-                   delegate (CardInstance c) { return canAct && IsPlayable(m, c); },
-                   _selectedUid);
+        // 选牌时**整手牌都可点**：这时点的不是"出牌"，而是"交出这一张"，
+        // 用 IsPlayable（能量/目标）去筛会漏掉那些打不出来的牌 —— 而它们往往正是想消耗掉的。
+        if (picking)
+        {
+            // 已选的 uid 可能因为别的原因离开手牌（比如上一张选牌提交后的结算）——
+            // 不清掉的话进度会显示成"已选 3 / 2"。
+            for (int i = _pickedUids.Count - 1; i >= 0; i--)
+            {
+                bool stillInHand = false;
+                for (int k = 0; k < state.Hand.Count; k++)
+                {
+                    if (state.Hand[k].Uid == _pickedUids[i]) { stillInHand = true; break; }
+                }
+
+                if (!stillInHand) _pickedUids.RemoveAt(i);
+            }
+
+            // 上限按"这次还要选几张"算，而不是规格里的 Count ——
+            // 中途提交过（或者规则被夹过）时，剩余张数才是真正能再选的数量。
+            if (_pickedUids.Count > manager.HandPickLeft)
+                _pickedUids.RemoveRange(manager.HandPickLeft, _pickedUids.Count - manager.HandPickLeft);
+
+            _hand.Sync(state.Hand, m.GetSpec, delegate (CardInstance c) { return true; }, _pickedUids);
+            _pickOverlay.SetState(true, manager.PendingHandPick, _pickedUids.Count, manager.HandPickLeft);
+
+            // 名牌不接射线：它可命中是为了状态 chip 悬停，但选牌时它会抢走点手牌的点击。
+            if (_plates != null) _plates.SetInteractive(false);
+        }
+        else
+        {
+            if (_pickOverlay != null) _pickOverlay.SetState(false, null, 0, 0);
+            if (_pickedUids.Count > 0) _pickedUids.Clear();
+            if (_plates != null) _plates.SetInteractive(true);
+
+            _hand.Sync(state.Hand, m.GetSpec,
+                       delegate (CardInstance c) { return canAct && !pickingPile && IsPlayable(m, c); },
+                       _selectedUid);
+        }
+
+        // ——— 从弃牌堆选一张（S65）———
+        // 和选牌模态互斥（逻辑层也不允许两张待办同时挂着），所以这里直接跟在后面判。
+        if (pickingPile)
+        {
+            if (_discardOverlay != null)
+            {
+                // 【S65 修】候选里**不含刚打出的这张牌** —— 逻辑层也拒（TryPickDiscardCard），
+                // 但界面上还摆着它就是"看得见点不动"，比不摆更糟。
+                _discardCandidates.Clear();
+                int exclude = manager.DiscardPickExcludeUid;
+                for (int i = 0; i < state.DiscardPile.Count; i++)
+                {
+                    if (state.DiscardPile[i].Uid == exclude) continue;
+                    _discardCandidates.Add(state.DiscardPile[i]);
+                }
+
+                _discardOverlay.SetState(true, _discardCandidates, _artOf, _art,
+                                         _flow != null ? _flow.Library : null, OnPickDiscardCard);
+            }
+        }
+        else if (_discardOverlay != null)
+        {
+            _discardOverlay.SetState(false, null, null, null, null, null);
+        }
+    }
+
+    /// <summary>按了「弃牌堆」里的一张：把 uid 交给待办（它会放到抽牌堆顶）。</summary>
+    private void OnPickDiscardCard(int uid)
+    {
+        CombatManager manager = _flow != null && _flow.Combat != null ? _flow.Combat.Manager : null;
+        if (manager == null || !manager.HasPendingDiscardPick) return;
+
+        _flow.Combat.Actions.RequestPickDiscardCard(uid, "ui");
     }
 
     private void SyncChoice(CardChoiceContext choice)
     {
         SetEndTurnVisible(false);
+        if (_discardOverlay != null) _discardOverlay.SetState(false, null, null, null, null, null);
 
-        _titleText.text = string.IsNullOrEmpty(choice.Title) ? "" : choice.Title;
-        _descText.text = !string.IsNullOrEmpty(choice.LastError)
-            ? "<color=#F09595>⚠ " + choice.LastError + "</color>"
-            : (string.IsNullOrEmpty(choice.Description) ? "打出一张牌 = 做出选择" : choice.Description);
+        // 【S94：事件仍然是卡面，只是"标题 + 描述"让位给 EventBannerView】
+        // S93 曾把事件选项做成文字行 —— 那是错的：文字行在 1080 高度里挤成一坨，
+        // 还把这游戏最拿手的卡面赶出了事件。现在只把横幅让出去，卡片一张不少。
+        // 判据与那块牌子同源：有 EventDefId 才是事件节点推上来的模态。
+        bool eventChoice = !string.IsNullOrEmpty(choice.EventDefId);
+        string error = string.IsNullOrEmpty(choice.LastError)
+            ? null
+            : "<color=#F09595>⚠ " + choice.LastError + "</color>";
+
+        if (eventChoice)
+        {
+            // 标题与描述由 EventBannerView 那块牌子负责（它压在屏幕上沿）。
+            // **但出错原因不能一起让出去** —— 那是"节点配错了 / 付不起"唯一的可见出口，
+            // 所以它仍然留在这条横幅上，位置比牌子靠下，两块不打架。
+            _titleText.text = "";
+            _descText.text = error ?? "";
+        }
+        else
+        {
+            _titleText.text = string.IsNullOrEmpty(choice.Title) ? "" : choice.Title;
+            // 只显示两种：**出错的红色原因**，以及选项本身自带的说明（如"选择一张牌加入牌组"）。
+            // 兜底那句"打出一张牌 = 做出选择"删了（S52）：选项就在手上，这句话不提供任何信息。
+            _descText.text = error ?? (choice.Description ?? "");
+        }
 
         _hand.SetArt(_art);
 
@@ -236,18 +387,7 @@ public class CardBoardView : MonoBehaviour
         _titleText.text = "";
         _descText.text = "";
         _hand.Sync(null, null, null, 0);
-    }
-
-    private string Hint(bool canAct, CombatState state)
-    {
-        if (!canAct)
-        {
-            return _flow.Combat.Manager != null ? _flow.Combat.Manager.PhaseLabel : "";
-        }
-
-        if (_selectedUid == 0) return "点击一张牌选中它";
-        if (_awaitingTarget) return "现在点一个敌人";
-        return "再点一次这张牌，" + AcceptVerb;
+        if (_discardOverlay != null) _discardOverlay.SetState(false, null, null, null, null, null);
     }
 
     /// <summary>
@@ -300,10 +440,86 @@ public class CardBoardView : MonoBehaviour
 
     // ————————————————————————————————————————————————
 
+    /// <summary>按了「确认」：把标记的牌逐张交给待办。</summary>
+    ///
+    /// 【为什么逐张入队而不是一次提交一批】意图结构只有一个 CardUid，
+    /// 扩成数组要动 PlayerActionIntent 与所有构造点。而逐张入队的行为等价 ——
+    /// 玩家阶段的 while 一帧最多消费 8 个意图，N ≤ 2 会在一帧内处理完，
+    /// 每张都单独校验（在手牌、待办还在），失败会走 NoteReject 显示原因。
+    private void OnConfirmPick()
+    {
+        CombatManager manager = _flow != null && _flow.Combat != null ? _flow.Combat.Manager : null;
+        if (manager == null || !manager.HasPendingHandPick) return;
+
+        // 先复制一份再清空：清空后本帧内 _pickedUids 不该再被读到旧值
+        int[] uids = _pickedUids.ToArray();
+        _pickedUids.Clear();
+
+        int left = manager.HandPickLeft;
+
+        // 【S60 修：少选也要一次按完】AtMost 下选了 1 张就按确认时，待办只消耗掉 1 张、
+        // 还剩 1 张的额度 —— 面板会重新弹出来显示 0/1，玩家得再按一次确认才能退出。
+        // 观感上就是"按了确认没结束"，很容易以为是卡住。这里在提交后补一条"结束"意图：
+        // 队列按顺序消费，选牌先执行、结束随后，一帧内收尾。
+        // Exactly 不会走到这里（按钮只在 picked == need 时可点，uids.Length == left）。
+        for (int i = 0; i < uids.Length; i++)
+            _flow.Combat.Actions.RequestPickHandCard(uids[i], "ui");
+
+        if (uids.Length < left)
+            _flow.Combat.Actions.RequestFinishHandPick("ui");
+    }
+
+    /// <summary>显示一条"为什么不能这样做"的提示。</summary>
+    private void ShowReject(string reason)
+    {
+        if (string.IsNullOrEmpty(reason)) return;
+
+        _rejectLine = reason;
+        _rejectLeft = 2.2f;
+    }
+
     private void OnCardClicked(CardView view)
     {
         if (view == null || view.Card == null) return;
-        if (!view.Playable) return;
+
+        // 不可点的牌原来直接 return —— 玩家只看到"点了没反应"。
+        // 现在把**规则原因**说出来（能量不足 / 不是你的回合 / 还有选牌没完成…）。
+        if (!view.Playable)
+        {
+            CombatManager whyManager = _flow != null && _flow.Combat != null ? _flow.Combat.Manager : null;
+            if (whyManager != null)
+            {
+                string reason;
+                if (!whyManager.CanPlay(view.Card, out reason) || !string.IsNullOrEmpty(reason))
+                    ShowReject(reason ?? "现在不能打出这张牌");
+            }
+            return;
+        }
+
+        // ——— 选牌模态优先：这时点牌只是"标记/取消标记"，不提交 ———
+        // 【S58 改）原来是"点两下立刻消耗"，没有回头路也没有仪式感。
+        // 现在是"点选 → 攒够 → 按确认"，误触还能再点一次取消。
+        CombatManager pickingManager = _flow != null && _flow.Combat != null ? _flow.Combat.Manager : null;
+        if (pickingManager != null && pickingManager.HasPendingHandPick)
+        {
+            int uid = view.Card.Uid;
+            int index = _pickedUids.IndexOf(uid);
+
+            if (index >= 0)
+            {
+                _pickedUids.RemoveAt(index);              // 再点一次 = 取消标记
+            }
+            else if (_pickedUids.Count < pickingManager.HandPickLeft)
+            {
+                _pickedUids.Add(uid);
+            }
+            else
+            {
+                ShowReject("最多只能选 " + pickingManager.HandPickLeft + " 张");
+            }
+
+            return;
+        }
 
         if (_selectedUid == view.Card.Uid)
         {
@@ -433,6 +649,17 @@ public class CardBoardView : MonoBehaviour
             }
         }
 
+        // 选牌中：点空白 = 清掉所有标记（**不提交**）。
+        // 提交只能走右侧面板的「确认」—— 这样"点空白"永远是安全动作，
+        // 玩家可以在紧张的时候随手点一下而不会误消耗。
+        CombatManager blankManager = _flow != null && _flow.Combat != null ? _flow.Combat.Manager : null;
+        if (blankManager != null && blankManager.HasPendingHandPick)
+        {
+            _pickedUids.Clear();
+            ClearSelection();
+            return;
+        }
+
         ClearSelection();
     }
 
@@ -458,6 +685,44 @@ public class CardBoardView : MonoBehaviour
         if (_hoveredEnemy != null) _hoveredEnemy.SetHovered(false);
         _hoveredEnemy = hit;
         if (_hoveredEnemy != null) _hoveredEnemy.SetHovered(true);
+    }
+
+    /// <summary>
+    /// 刷新整手牌的伤害数字（S114）。
+    ///
+    /// 【为什么是"整手牌"而不是只刷选中的那张】虚弱/力量是**玩家身上**的修正，
+    /// 它同时改所有攻击牌的数字。只刷选中的那张，会出现"两张一样的打击，一张写 6 一张写 5"——
+    /// 玩家会以为卡坏了。而目标易伤只影响"正指向的那张"，其余仍按自身修正显示。
+    ///
+    /// 【为什么每帧调也不心疼】CardView.SetPreview 先比引用，没变就直接返回，
+    /// 不重建文本；真正改文本只在状态或目标变的那一刻发生。
+    /// </summary>
+    private void RefreshHandPreview()
+    {
+        CombatState st = _flow != null && _flow.Combat != null && _flow.Combat.Manager != null
+            ? _flow.Combat.Manager.State : null;
+        if (st == null || _hand == null) return;
+
+        // 悬停目标只在"需要指向单个敌人"时有意义；AOE / 自身牌不吃目标易伤。
+        CombatantState hovered = null;
+        if (_hoveredEnemy != null && !string.IsNullOrEmpty(_hoveredEnemy.CombatantId))
+        {
+            for (int i = 0; i < st.Enemies.Count; i++)
+            {
+                if (st.Enemies[i].Id == _hoveredEnemy.CombatantId) { hovered = st.Enemies[i]; break; }
+            }
+        }
+
+        for (int i = 0; i < _hand.Count; i++)
+        {
+            CardView v = _hand.ViewAt(i);
+            if (v == null || v.Spec == null) continue;
+
+            bool aiming = v == _dragCard || (v.Card != null && v.Card.Uid == _selectedUid);
+            bool single = v.Spec.Target == TargetKind.EnemySingle;
+
+            v.SetPreview(st, st.Player, aiming && single ? hovered : null);
+        }
     }
 
     /// <summary>
@@ -488,6 +753,22 @@ public class CardBoardView : MonoBehaviour
     {
         ClearSelection();
         if (_flow != null && _flow.Combat != null) _flow.Combat.Actions.RequestEndTurn("ui");
+    }
+
+    /// <summary>
+    /// 由敌人名牌（uGUI）调用：正在等目标时，直接选中这只敌人。
+    ///
+    /// 【为什么需要这条路】名牌从 S51 起可命中（否则状态 chip 没法悬停出说明），
+    /// 而它盖在 3D 拾取之上 —— 不转发的话，玩家点"敌人头顶那块牌子"会**什么都不发生**，
+    /// 变成一个看得见点不动的死区。这里把它接回同一条出牌通道，行为与点立绘一致。
+    /// 不在等目标时返回 false，调用方当作"点空白"处理即可。
+    /// </summary>
+    public bool TryPickTargetFromUi(string combatantId)
+    {
+        if (!_awaitingTarget || string.IsNullOrEmpty(combatantId)) return false;
+
+        PlaySelected(combatantId);
+        return true;
     }
 
     private void PlaySelected(string targetId)

@@ -41,10 +41,14 @@ using Yx3d.Logic;
 /// <summary>卡牌配色。按类型给强调色 —— 一眼能分出攻击牌和技能牌。</summary>
 public static class CardPalette
 {
-    public static readonly Color Attack = new Color(0.85f, 0.35f, 0.19f);
-    public static readonly Color Skill = new Color(0.22f, 0.54f, 0.87f);
-    public static readonly Color Power = new Color(0.50f, 0.47f, 0.87f);
-    public static readonly Color Event = new Color(0.39f, 0.60f, 0.13f);
+    // 【S55】改成读 UI 主题：卡牌类型色是最常被调的一组
+    // （"攻击太红/能力太淡"这种反馈），而它同时影响卡框、类型角标、卡池筛选。
+    // 用属性而不是 static readonly 字段：字段在类型加载时求值一次，
+    // 那时主题可能还没载入 —— 会永久锁在默认值上。
+    public static Color Attack { get { return UiTheme.CardAttack; } }
+    public static Color Skill { get { return UiTheme.CardSkill; } }
+    public static Color Power { get { return UiTheme.CardPower; } }
+    public static Color Event { get { return UiTheme.CardEvent; } }
     public static readonly Color Unknown = new Color(0.55f, 0.55f, 0.58f);
 
     public static Color Accent(CardSpec spec)
@@ -107,6 +111,14 @@ public class CardView : MonoBehaviour,
     private RectTransform _visual;     // 卡面（抬起/倾斜/缩放都在这层）
     private Image _bg, _frame, _artBg, _art, _nameBar, _descBg, _cost;
     private Text _nameText, _costText, _descText;
+
+    /// <summary>
+    /// 卡面数字的预览上下文（S114）：当前玩家状态 + 当前指向的目标。
+    /// 为空时显示卡面原值（图鉴、选牌面板、没有悬停目标时都走这条）。
+    /// </summary>
+    private CombatState _previewState;
+    private CombatantState _previewSource;
+    private CombatantState _previewTarget;
     private Image _typeBg;
     private Text _typeText;
 
@@ -165,8 +177,7 @@ public class CardView : MonoBehaviour,
     }
 
     /// <summary>首帧直接吸附到目标姿态，避免从 (0,0) 飞进来。</summary>
-    public void SnapToTarget()
-    {
+    public void SnapToTarget()    {
         if (_rt == null) return;
         _rt.anchoredPosition = _slotPos;
 
@@ -188,6 +199,47 @@ public class CardView : MonoBehaviour,
         if (Selected == value) return;
         Selected = value;
         _dirty = true;
+    }
+
+    /// <summary>
+    /// 换一张牌，复用同一个卡面（S70）。
+    ///
+    /// 【为什么不是每次销毁重建】悬浮预览会在指针移动时不停换内容 ——
+    /// 每换一次就 Destroy + 重建十几个 UI 对象，GC 会跟着指针抖。
+    /// 卡面的结构（名称/费用/描述/类型/边框）本来就和"是哪张牌"无关，只是内容不同。
+    /// </summary>
+    public void SetCard(CardInstance card, CardSpec spec, Sprite art)
+    {
+        Card = card;
+        Spec = spec;
+
+        if (_art != null)
+        {
+            _art.sprite = art;
+            _art.enabled = art != null;
+        }
+
+        ApplyContent();
+        ApplyVisual();
+    }
+
+    /// <summary>
+    /// 设定"这张牌现在指向谁"（S114）。数字会按实际修正重算 ——
+    /// 6 点伤害打在有易伤的敌人身上，卡面就写 9（+3）。
+    ///
+    /// 【为什么 target 可以为空】没有悬停目标时仍要显示**自身修正**（力量 / 虚弱）：
+    /// 玩家身上挂着虚弱时，打谁都是那个被削过的数，看不见就等于骗人。
+    /// </summary>
+    public void SetPreview(CombatState state, CombatantState source, CombatantState target)
+    {
+        if (ReferenceEquals(_previewState, state)
+            && ReferenceEquals(_previewSource, source)
+            && ReferenceEquals(_previewTarget, target)) return;
+
+        _previewState = state;
+        _previewSource = source;
+        _previewTarget = target;
+        ApplyContent();
     }
 
     // ————————————————————————————————————————————————
@@ -277,7 +329,12 @@ public class CardView : MonoBehaviour,
     {
         if (_nameText != null) _nameText.text = Spec != null ? Spec.DisplayName : "???";
         if (_costText != null) _costText.text = Card != null && Spec != null ? Card.EffectiveCost(Spec).ToString() : "-";
-        if (_descText != null) _descText.text = Spec != null ? HighlightNumbers(CardText.Detailed(Spec)) : "";
+        if (_descText != null)
+        {
+            _descText.text = Spec != null
+                ? HighlightNumbers(CardText.Detailed(Spec, _previewState, _previewSource, _previewTarget))
+                : "";
+        }
 
         if (_typeBg != null && _typeText != null && Spec != null)
         {

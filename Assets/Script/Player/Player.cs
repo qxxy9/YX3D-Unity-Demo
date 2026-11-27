@@ -1,17 +1,17 @@
 using UnityEngine;
 
 /// <summary>
-/// ½ÇÉ«ËŞÖ÷£¨L4£©£ºÓµÓĞÊı¾İ¡¢ÄÜÁ¦Óë×´Ì¬»ú£¬²¢°ÑËüÃÇ×é×°ÆğÀ´¡£
-/// Ëü²»×öÓÎÏ·ÅĞ¶Ï£¬Ö»¸ºÔğ"°Ñ¶«Î÷½¨ºÃ¡¢Ã¿Ö¡Çı¶¯Ò»´Î"¡£
+/// è§’è‰²å®¿ä¸»ï¼ˆL4ï¼‰ï¼šæ‹¥æœ‰æ•°æ®ã€èƒ½åŠ›ä¸çŠ¶æ€æœºï¼Œå¹¶æŠŠå®ƒä»¬ç»„è£…èµ·æ¥ã€‚
+/// å®ƒä¸åšæ¸¸æˆåˆ¤æ–­ï¼Œåªè´Ÿè´£"æŠŠä¸œè¥¿å»ºå¥½ã€æ¯å¸§é©±åŠ¨ä¸€æ¬¡"ã€‚
 ///
-/// Ã¿Ö¡Èı¶ÎÊ½£¨Ë³Ğò²»ÄÜ»»£©£º
-///   ¢Ù Motor.BeginFrame()  ¡ª¡ª Çå¿ÕµÇ¼Ç£¬Ä¬ÈÏË­¶¼²»¶¯£¨opt-in£©
-///   ¢Ú StateMachine.Tick() ¡ª¡ª µ±Ç°×´Ì¬µÇ¼Ç±¾Ö¡Òª×öÊ²Ã´£¨Commit °²È«µãÔÚÄ©Î²£©
-///   ¢Û Motor.Apply()       ¡ª¡ª ºÏ²¢ÖØÁ¦£¬Ò»´ÎĞÔÌá½»Î»ÒÆ
+/// æ¯å¸§ä¸‰æ®µå¼ï¼ˆé¡ºåºä¸èƒ½æ¢ï¼‰ï¼š
+///   â‘  Motor.BeginFrame()  â€”â€” æ¸…ç©ºç™»è®°ï¼Œé»˜è®¤è°éƒ½ä¸åŠ¨ï¼ˆopt-inï¼‰
+///   â‘¡ StateMachine.Tick() â€”â€” å½“å‰çŠ¶æ€ç™»è®°æœ¬å¸§è¦åšä»€ä¹ˆï¼ˆCommit å®‰å…¨ç‚¹åœ¨æœ«å°¾ï¼‰
+///   â‘¢ Motor.Apply()       â€”â€” åˆå¹¶é‡åŠ›ï¼Œä¸€æ¬¡æ€§æäº¤ä½ç§»
 /// </summary>
 public class Player : MonoBehaviour
 {
-    [Header("ÅäÖÃ")]
+    [Header("é…ç½®")]
     [SerializeField] private float moveSpeed = 5f;
     [SerializeField] private float gravity = -20f;
     [SerializeField] private float turnSpeed = 12f;
@@ -34,16 +34,16 @@ public class Player : MonoBehaviour
         Data.FacingDir = transform.forward;
 
         if (Anim == null)
-            Debug.LogWarning("[Player] Î´ÕÒµ½ Animator£¬¶¯»­¿ª¹Ø»á±»Ìø¹ı¡£" +
-                             "ÇëÔÚ Player ÉÏ¹Ò Animator ²¢Ö¸¶¨ Controller¡£", this);
+            Debug.LogWarning("[Player] æœªæ‰¾åˆ° Animatorï¼ŒåŠ¨ç”»å¼€å…³ä¼šè¢«è·³è¿‡ã€‚" +
+                             "è¯·åœ¨ Player ä¸ŠæŒ‚ Animator å¹¶æŒ‡å®š Controllerã€‚", this);
 
         if (Controller == null)
-            Debug.LogError("[Player] Î´ÕÒµ½ CharacterController£¬½ÇÉ«ÎŞ·¨ÒÆ¶¯¡£", this);
+            Debug.LogError("[Player] æœªæ‰¾åˆ° CharacterControllerï¼Œè§’è‰²æ— æ³•ç§»åŠ¨ã€‚", this);
     }
 
     private void Start()
     {
-        // Ë³ĞòºÜÖØÒª£ºÏÈ×¢²áÈ«²¿×´Ì¬£¬ÔÙ Initialize
+        // é¡ºåºå¾ˆé‡è¦ï¼šå…ˆæ³¨å†Œå…¨éƒ¨çŠ¶æ€ï¼Œå† Initialize
         StateMachine.Register(new PlayerIdleState(this, StateMachine, "idle"));
         StateMachine.Register(new PlayerMoveState(this, StateMachine, "move"));
         StateMachine.Register(new PlayerCombatState(this, StateMachine, "combat"));
@@ -52,17 +52,34 @@ public class Player : MonoBehaviour
 
     private void Update()
     {
-        Motor.BeginFrame();                 // ¢Ù Ä¬ÈÏ²»¶¯
-        StateMachine.Tick();                // ¢Ú ×´Ì¬µÇ¼Ç±¾Ö¡Òª×öÊ²Ã´
-        Motor.Apply(Time.deltaTime);        // ¢Û Ò»´ÎĞÔÌá½»
+        Motor.BeginFrame();                 // â‘  é»˜è®¤ä¸åŠ¨
+        StateMachine.Tick();                // â‘¡ çŠ¶æ€ç™»è®°æœ¬å¸§è¦åšä»€ä¹ˆ
+        Motor.Apply(Time.deltaTime);        // â‘¢ ä¸€æ¬¡æ€§æäº¤
 
         Data.IsGrounded = Motor.IsGrounded;
         Data.FacingDir = Motor.FacingDir;
     }
 
     /// <summary>
-    /// ÊäÈë²ãÎ¨Ò»µÄĞ´Èë¿Ú¡£Ã¿Ö¡µ÷ÓÃ£¬°üÀ¨ËÉÊÖÊ±µÄ (0,0,0)¡£
-    /// Ö»¼ÇÂ¼"Íæ¼ÒÏëÍùÄÄ×ß"£¬²»±£Ö¤½ÇÉ«»á×ß ¡ª¡ª »á²»»á×ßÓÉµ±Ç°×´Ì¬¾ö¶¨¡£
+    /// æ’åˆ°äº†å®ä½“ï¼ˆæŒ¡æ¿ / å¢™ï¼‰ã€‚ç¬¬ä¸€ä¸ªå‚æ•°æ˜¯è¢«æ’çš„ç¢°æ’ä½“ï¼Œç¬¬äºŒä¸ªæ˜¯å¢™é¢æ³•çº¿ã€‚
+    ///
+    /// ã€ä¸ºä»€ä¹ˆç©å®¶å±‚åªä¸ŠæŠ¥ã€ä¸åˆ¤æ–­"æ’çš„æ˜¯ä»€ä¹ˆ"ã€‘æŒ¡æ¿å±äºåœ°å›¾èŠ‚ç‚¹ï¼ˆè¡¨ç°å±‚ï¼‰ï¼Œ
+    /// è€Œ Player æ˜¯ L1/L2 â€”â€” è®©ç©å®¶å±‚è®¤è¯† NodeView ä¼šæŠŠä¾èµ–æ–¹å‘åè¿‡æ¥ã€‚
+    /// è¿™é‡Œåªè´Ÿè´£è¯´"æˆ‘æ’äº†ä¸€ä¸ªä¸œè¥¿ã€æ³•çº¿æœè¿™"ï¼Œç”±å®¿ä¸»å†³å®šè¦ä¸è¦ç»™åé¦ˆã€‚
+    /// </summary>
+    public System.Action<Collider, Vector3> HitWall;
+
+    private void OnControllerColliderHit(ControllerColliderHit hit)
+    {
+        // åªæŠ¥"ä¾§é¢æ’å¢™"ã€‚è¸©åœ¨åœ°é¢ä¸Šä¹Ÿæ˜¯ç¢°æ’ï¼Œä½†é‚£æ˜¯ç«™ç«‹ï¼Œä¸æ˜¯æ’ã€‚
+        if (Mathf.Abs(hit.normal.y) > 0.6f) return;
+
+        if (HitWall != null) HitWall(hit.collider, hit.normal);
+    }
+
+    /// <summary>
+    /// è¾“å…¥å±‚å”¯ä¸€çš„å†™å…¥å£ã€‚æ¯å¸§è°ƒç”¨ï¼ŒåŒ…æ‹¬æ¾æ‰‹æ—¶çš„ (0,0,0)ã€‚
+    /// åªè®°å½•"ç©å®¶æƒ³å¾€å“ªèµ°"ï¼Œä¸ä¿è¯è§’è‰²ä¼šèµ° â€”â€” ä¼šä¸ä¼šèµ°ç”±å½“å‰çŠ¶æ€å†³å®šã€‚
     /// </summary>
     public void SetMoveIntent(Vector3 axis)
     {
@@ -70,8 +87,8 @@ public class Player : MonoBehaviour
     }
 
     /// <summary>
-    /// ½øÈëÕ½¶·£ºÓÉµĞÈË¼ì²â / ÉÏ²ã GameMode µ÷ÓÃ¡£
-    /// ×ßÅÔÂ·£¨²»¾­×ªÒÆ±í£©£¬ÒòÎª´¥·¢Ô´ÊÇÕ½¶·Âß¼­¶ø²»ÊÇÍæ¼ÒÒâÍ¼¡£
+    /// è¿›å…¥æˆ˜æ–—ï¼šç”±æ•Œäººæ£€æµ‹ / ä¸Šå±‚ GameMode è°ƒç”¨ã€‚
+    /// èµ°æ—è·¯ï¼ˆä¸ç»è½¬ç§»è¡¨ï¼‰ï¼Œå› ä¸ºè§¦å‘æºæ˜¯æˆ˜æ–—é€»è¾‘è€Œä¸æ˜¯ç©å®¶æ„å›¾ã€‚
     /// </summary>
     public void EnterCombat()
     {
@@ -79,7 +96,7 @@ public class Player : MonoBehaviour
         StateMachine.Request(new StateRequest(PlayerStateId.Combat, "logic"));
     }
 
-    /// <summary>ÍË³öÕ½¶·£¬»Øµ½´ı»ú¡£Í¬Ñù×ßÅÔÂ·¡£</summary>
+    /// <summary>é€€å‡ºæˆ˜æ–—ï¼Œå›åˆ°å¾…æœºã€‚åŒæ ·èµ°æ—è·¯ã€‚</summary>
     public void ExitCombat()
     {
         Data.isFighting = false;

@@ -43,6 +43,12 @@ namespace Yx3d.Orchestration
         /// <summary>本场赢了该掉几件遗物（进战斗时从负载抄下来）。</summary>
         private int _rewardRelicCount;
 
+        /// <summary>
+        /// 这一场装配出来的钩子（S92）。只在退出时用一次 —— "战斗结束"型遗物
+        /// （余烬之心：上限 −1）必须在这一场真的结束时才结算，不能进战斗时就扣。
+        /// </summary>
+        private CombatLoadout _loadout;
+
         public CombatMode(GameFlow flow) { _flow = flow; }
 
         public GameModeId Id { get { return GameModeId.Combat; } }
@@ -66,7 +72,27 @@ namespace Yx3d.Orchestration
 
             _flow.Run.CombatCount++;
 
-            int seed = _flow.Run.Seed + _flow.Run.CombatCount * 101;
+            // ——— 战斗种子（S66 改成锚定节点）———
+            //
+            // 【原来是 Run.Seed + CombatCount × 101，问题是退出重进等于重摇】
+            // 存档做成"节点级"之后（进入节点 ↔ 从头打这一场），CombatCount 每进一次就 +1，
+            // 于是"起手不好 → 退出 → 重进"就能换一副新洗牌 —— 那是最典型的 scum。
+            // 现在种子挂在**节点 id** 上：同一个节点、同一个种子，重进多少次洗牌都一样。
+            //
+            // 【为什么用自己写的 StableHash，而不是 string.GetHashCode】
+            // 后者在 .NET Core 里每个进程随机化种子，跨进程结果不同 ——
+            // 那正好会让"退出重进"重新变成重摇，而且没有任何编译期提示。
+            //
+            // 【注意用的是 entry.NodeId，不是 _flow.Combat.PendingNodeId】
+            // 后者在下面几十行才赋值 —— 此刻读到的还是**上一场**的节点 id
+            // （第一场甚至是 null）。这种"字段还没写就拿来用"的错不会报错，
+            // 只会表现为"这一场的洗牌和上一场一模一样"。
+            string seedNodeId = entry != null ? entry.NodeId : null;
+            int nodeHash = StableHash.Of(seedNodeId);
+
+            int seed = nodeHash != 0
+                ? _flow.Run.Seed + nodeHash * 101
+                : _flow.Run.Seed + _flow.Run.CombatCount * 101;   // 没挂节点时退回按场次派生
 
             // ——— 装配这一场（S24）———
             // 每场按当前遗物重建：新管线、新钩子实例。钩子带计数器，复用会把上一场的数带过来。
@@ -81,6 +107,14 @@ namespace Yx3d.Orchestration
                                                _flow.Run.PlayerMaxHp);
             state.Player.Hp = _flow.Run.PlayerHp > 0 ? _flow.Run.PlayerHp : _flow.Run.PlayerMaxHp;
             state.SetCombatHooks(loadout.CombatHooks);
+
+            // S92：回合结束钩子（血怒护符那类"每回合都要发生"的遗物）。
+            // 和 CombatHooks 分开装 —— 它们是两个时机，不是同一张表的两半。
+            state.SetTurnEndHooks(loadout.TurnEndHooks);
+
+            // 【为什么留一份到字段上】"战斗结束"钩子要在退出时跑，而那时 loadout 是局部的。
+            // 它必须在这一场**结束时**才知道该扣什么（上限 −1），不能在 Enter 里跑。
+            _loadout = loadout;
 
             CombatManager manager = new CombatManager(_flow.Library, factory.CreateResolver());
             manager.Attach(state);
@@ -116,6 +150,10 @@ namespace Yx3d.Orchestration
 
                 _flow.Run.AbsorbCombatResult(_flow.Combat.Manager.State);
 
+                // S92：战斗结束型遗物（余烬之心：上限 −1）在这里结算。
+                // 顺序上必须在血量回写之后 —— 它改的是"局"的上限，而血量回写读的是这一场的终值。
+                RunCombatEndHooks(_flow.Combat.Manager.State);
+
                 // 金币（S31）：打赢就给。放在血量回写之后 —— 顺序不敏感，但和上面那条挨着读更清楚。
                 // 数量来自 Run.CombatGoldReward（由内容层装配），这里不写死数字。
                 if (_flow.Combat.Manager.Outcome == CombatOutcome.Victory)
@@ -143,6 +181,27 @@ namespace Yx3d.Orchestration
                 // 奖励请求会被挤掉。真正的推送在 GameFlow.Tick 的安全点之后。
                 _flow.Run.PendingCombatReward =
                     _flow.HasRewardPool && _flow.Combat.Manager.Outcome == CombatOutcome.Victory;
+
+                // ——— 统计与结束通知（S69）———
+                //
+                // 【为什么计数放在"打赢"这一支】打输时敌人没倒，把它算进"击败数"会让
+                // 结束界面写出"你击败了 1 个敌人"而玩家明明死在第一场。
+                CombatOutcome outcome = _flow.Combat.Manager.Outcome;
+                if (outcome == CombatOutcome.Victory)
+                {
+                    CombatState finished = _flow.Combat.Manager.State;
+                    for (int i = 0; i < finished.Enemies.Count; i++)
+                    {
+                        if (!finished.Enemies[i].IsAlive) _flow.Run.EnemiesKilled++;
+                    }
+                }
+
+                // 通知要在"回探索"请求之前发：表现层据此决定要不要弹结束界面，
+                // 而弹界面这件事不该等模式机切换完再做（那时节点 id 已经没了）。
+                if (_flow.CombatResolved != null)
+                {
+                    _flow.CombatResolved(outcome, _flow.Combat.PendingNodeId);
+                }
 
                 // 战斗结束不是"自己切模式"，而是发一个高优先级请求 —— 由安全点统一处理。
                 // 优先级 100 保证它能压过同一帧里刚踩到的其他节点请求。
@@ -189,6 +248,26 @@ namespace Yx3d.Orchestration
             EventSink sink = new EventSink();
             RelicDrops.Grant(_flow.Run, _rewardRelicCount, sink);
             _flow.Choice.Absorb(sink);
+        }
+
+        /// <summary>
+        /// 战斗结束型遗物的结算（S92）。
+        ///
+        /// 【为什么放在这里，而不是 CombatState】它能改的是**一整局**的数据（生命上限），
+        /// 而 CombatState 只认识这一场的参战者。绑定"战斗真的结束了"这个时刻，是 L3 的职责。
+        /// </summary>
+        private void RunCombatEndHooks(CombatState state)
+        {
+            if (_loadout == null) return;
+
+            for (int i = 0; i < _loadout.CombatEndHooks.Count; i++)
+            {
+                _loadout.CombatEndHooks[i].OnCombatEnd(state, _flow.Run);
+            }
+
+            // 【立刻清掉】退出只有一次（_exitPosted 挡着），但"下一场复用上一场的钩子"
+            // 是这类代码最经典的泄漏 —— 清空让它在结构上不可能发生。
+            _loadout = null;
         }
 
         private void TryPostPendingDiscover()

@@ -43,6 +43,27 @@ namespace Yx3d.Orchestration
         /// 所以它是独立的一种节点，不是 Event 的一个特例。
         /// </summary>
         Shop = 3,
+
+        /// <summary>
+        /// 精英战（S61）。和 Enemy 的差别**不是"打得更疼"**，而是它在地图上是一条
+        /// **风险—回报**：同样的位置，你可以绕开（那一排通常还有事件），
+        /// 走进去就得打一个血更厚、招式更狠的敌人，换一件遗物 + 双倍金币。
+        ///
+        /// 【为什么是独立种类，而不是 Enemy + 一个 rewardRelicCount=1】
+        /// ① 立牌要不一样 —— "这是精英"必须在**走进去之前**就看得出来，
+        ///    否则风险—回报根本不存在（玩家只有踩上去才知道）。
+        /// ② 经济档位（GoldFor 的 elite 档）与掉落（遗物）要按种类取，
+        ///    挂在"遭遇 id 里带 elite 字样"上只是**权宜**，它让命名成了规则的一部分。
+        /// ③ 一局里"恰好几个精英"是一条可断言的地图规则（见 NodeMapGenerator.PlaceElite）。
+        /// </summary>
+        Elite = 4,
+
+        /// <summary>
+        /// Boss 节点（S61）。原先它就是一条 <see cref="Enemy"/>，靠 id == NodeIds.Boss 认出来 ——
+        /// 于是"给它一张完全不同的立牌"这种纯表现层的事，被迫写成了"id 等于某个常量吗"。
+        /// 种类分离之后：立牌、体型、日志、结算语气都能按种类分叉，而不用再猜 id。
+        /// </summary>
+        Boss = 5,
     }
 
     public sealed class MapNodeSpec
@@ -89,6 +110,30 @@ namespace Yx3d.Orchestration
                                         int rewardRelicCount = 0)
         {
             return new MapNodeSpec(id, MapNodeKind.Enemy, offsetX, offsetZ, encounterId, null, rewardRelicCount);
+        }
+
+        /// <summary>精英节点（S61）。和敌人节点同形，只是种类不同 —— 表现层据此换立牌、换体型。</summary>
+        public static MapNodeSpec Elite(string id, float offsetX, float offsetZ, string encounterId,
+                                        int rewardRelicCount = 1)
+        {
+            return new MapNodeSpec(id, MapNodeKind.Elite, offsetX, offsetZ, encounterId, null, rewardRelicCount);
+        }
+
+        /// <summary>Boss 节点（S61）。</summary>
+        public static MapNodeSpec Boss(string id, float offsetX, float offsetZ, string encounterId,
+                                       int rewardRelicCount = 1)
+        {
+            return new MapNodeSpec(id, MapNodeKind.Boss, offsetX, offsetZ, encounterId, null, rewardRelicCount);
+        }
+
+        /// <summary>
+        /// 这个节点是不是"会进战斗"的那种。**所有按种类分叉的地方都该先问它** ——
+        /// 加了 Elite / Boss 之后，`kind == Enemy` 不再等于"要打架"：
+        /// 逐处去改那种判断，迟早会漏掉一处（漏掉的后果是玩家走进精英节点什么都不发生）。
+        /// </summary>
+        public static bool IsCombat(MapNodeKind kind)
+        {
+            return kind == MapNodeKind.Enemy || kind == MapNodeKind.Elite || kind == MapNodeKind.Boss;
         }
 
         public static MapNodeSpec Event(string id, float offsetX, float offsetZ, string eventDefId)

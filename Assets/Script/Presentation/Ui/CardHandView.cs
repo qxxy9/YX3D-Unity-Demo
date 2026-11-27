@@ -168,7 +168,13 @@ public class CardHandView : MonoBehaviour
         view.SnapToTarget();
     }
 
-    private CardView ViewOfUid(int uid)
+    /// <summary>按索引取手牌视图（S114：卡面伤害预览要遍历一整手牌）。</summary>
+    public CardView ViewAt(int index)
+    {
+        return index >= 0 && index < _views.Count ? _views[index] : null;
+    }
+
+    public CardView ViewOfUid(int uid)
     {
         int index = IndexOfUid(uid);
         return index >= 0 ? _views[index] : null;
@@ -179,6 +185,17 @@ public class CardHandView : MonoBehaviour
     // 收 IReadOnlyList 而不是 IList，是为了让"选项列表"这种只读投影也能直接传进来。
     public void Sync(IReadOnlyList<CardInstance> cards, System.Func<CardInstance, CardSpec> specOf,
                      System.Func<CardInstance, bool> playableOf, int selectedUid)
+    {
+        // 单选是"出牌"那条路的常态，转到多选重载 —— 只留一份实现。
+        Sync(cards, specOf, playableOf, new int[] { selectedUid });
+    }
+
+    /// <summary>
+    /// 多选版本，给"从手牌选 N 张"的模态用（S58）。
+    /// 出牌那条路仍走单选重载，两者共用同一份实现，避免选中态出现两套规则。
+    /// </summary>
+    public void Sync(IReadOnlyList<CardInstance> cards, System.Func<CardInstance, CardSpec> specOf,
+                     System.Func<CardInstance, bool> playableOf, IList<int> selectedUids)
     {
         string sig = Signature(cards);
         if (sig != _signature)
@@ -192,10 +209,21 @@ public class CardHandView : MonoBehaviour
         {
             CardView v = _views[i];
             v.SetPlayable(playableOf == null || playableOf(v.Card));
-            v.SetSelected(v.Card != null && v.Card.Uid == selectedUid);
+
+            bool picked = false;
+            if (v.Card != null && selectedUids != null)
+            {
+                for (int k = 0; k < selectedUids.Count; k++)
+                {
+                    if (selectedUids[k] == v.Card.Uid) { picked = true; break; }
+                }
+            }
+
+            v.SetSelected(picked);
         }
 
-        _selectedUid = selectedUid;
+        // 手牌整体布局要"围绕选中的那张"排开（见 Layout），多选时取第一个。
+        _selectedUid = selectedUids != null && selectedUids.Count > 0 ? selectedUids[0] : 0;
         Layout();
 
         if (_snapPending)

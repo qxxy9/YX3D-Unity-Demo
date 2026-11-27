@@ -1,0 +1,26 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8d56a7092a43ba643b56256a379bb625, type: 3}
+  m_Name: relic_cleft_mask
+  m_EditorClassIdentifier: 
+  Id: relic_cleft_mask
+  DisplayName: "\u88C2\u53E3\u9762\u5177"
+  Description: "\u6218\u6597\u5F00\u59CB\u65F6\uFF0C\u6240\u6709\u654C\u4EBA\u83B7\u5F97
+    2 \u5C42\u865A\u5F31"
+  IsIntrinsic: 0
+  Droppable: 1
+  HostDriven: 0
+  Stats: []
+  Hooks:
+  - Kind: 6
+    Magnitude: 2
+  Icon: {fileID: 0}

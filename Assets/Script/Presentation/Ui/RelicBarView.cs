@@ -42,6 +42,12 @@ public class RelicBarView : MonoBehaviour
 
     private readonly List<GameObject> _chips = new List<GameObject>();
     private string _signature;
+    private int _lastRelicCount = -1;
+
+    /// <summary>遗物图标的约定目录（S104）。放一个 <c>&lt;遗物 id&gt;.png</c> 进去就会用上。</summary>
+    public const string RelicIconPath = "Relics/";
+
+    private readonly Dictionary<string, Sprite> _iconCache = new Dictionary<string, Sprite>();
 
     public static RelicBarView Create(Transform parent)
     {
@@ -66,17 +72,20 @@ public class RelicBarView : MonoBehaviour
     {
         UiRoot.Ensure();
 
+        // 【S52：右上 -> 左上】原来钉在右上角。而右上角是"世界坐标系的远角"，
+        // 战斗时那里常常是空地/远景，视线很少经过；左上角才是玩家读"我有什么"的位置。
+        // 同时右上角腾出来给金币徽章（它是纯数字，更适合放在安静的角落）。
         _root = (RectTransform)transform;
-        _root.anchorMin = new Vector2(1f, 1f);
-        _root.anchorMax = new Vector2(1f, 1f);
-        _root.pivot = new Vector2(1f, 1f);
-        _root.anchoredPosition = new Vector2(-24f, -24f);
+        _root.anchorMin = new Vector2(0f, 1f);
+        _root.anchorMax = new Vector2(0f, 1f);
+        _root.pivot = new Vector2(0f, 1f);
+        _root.anchoredPosition = new Vector2(24f, -18f);
         _root.sizeDelta = new Vector2(0f, ChipSize);
 
         _row = UiKit.Rect("Row", _root);
-        _row.anchorMin = new Vector2(1f, 1f);
-        _row.anchorMax = new Vector2(1f, 1f);
-        _row.pivot = new Vector2(1f, 1f);
+        _row.anchorMin = new Vector2(0f, 1f);
+        _row.anchorMax = new Vector2(0f, 1f);
+        _row.pivot = new Vector2(0f, 1f);
         _row.anchoredPosition = Vector2.zero;
         _row.sizeDelta = new Vector2(0f, ChipSize);
 
@@ -84,7 +93,8 @@ public class RelicBarView : MonoBehaviour
         // 固定挂在栏下方，而不是跟着鼠标飘：飘动的提示框会盖住刚点过的那一格，
         // 而且"鼠标一移就看不清"。
         _tipBg = UiKit.Panel("Tooltip", _root, 10, new Color(0.05f, 0.05f, 0.07f, 0.94f));
-        UiKit.Anchor(_tipBg.rectTransform, 1f, 1f, new Vector2(0f, -(ChipSize + 10f)), new Vector2(360f, 96f));
+        // 说明框挂在栏下方、左对齐（栏在左上角了，右对齐会把它推出屏幕左侧）
+        UiKit.Anchor(_tipBg.rectTransform, 0f, 1f, new Vector2(0f, -(ChipSize + 10f)), new Vector2(360f, 96f));
         UiKit.Edge("Edge", _tipBg.transform, 10, 2, new Color(1f, 1f, 1f, 0.12f));
 
         _tipTitle = UiKit.Label("Title", _tipBg.transform, 17, FontStyle.Bold,
@@ -110,6 +120,16 @@ public class RelicBarView : MonoBehaviour
 
         _signature = signature;
         Rebuild(owned);
+
+        // 【获得遗物的提示音】只在"变多"时响 —— 遗物不会在局内减少，
+        // 所以数量增加就是"拿到了一件"。第一次建立基线（开局起始遗物）不响：
+        // 那不是"获得"，是"读到"。和 GoldBadgeView 同一套判断。
+        int count = owned != null ? owned.Count : 0;
+        if (_lastRelicCount >= 0 && count > _lastRelicCount)
+        {
+            SfxPlayer.Play(SfxId.Relic, 0.7f);
+        }
+        _lastRelicCount = count;
     }
 
     // ————————————————————————————————————————————————
@@ -206,16 +226,39 @@ public class RelicBarView : MonoBehaviour
         return _flow.Relics.TryGet(relicId, out spec) ? spec : null;
     }
 
+    /// <summary>
+    /// 遗物图标（S104）：先读资产里的 <c>RelicDef.Icon</c>（手工指定的优先），
+    /// 没有再退回 <c>Resources/Relics/&lt;id&gt;</c>。
+    ///
+    /// 【为什么补第二条路】Icon 是一个 Sprite 挂点，要人去 Inspector 里拖 —— 17 件就是 17 次拖。
+    /// 而"按 id 读约定路径"是**放一个文件就生效**，和节点立绘（NodeArtLibrary）同一条规矩。
+    /// 两条路并存：约定路径负责"批量有图"，Icon 字段负责"某一件要特写"。
+    ///
+    /// 【结果缓存】这一栏每帧都在拼签名、重建 chip，若每次去 Resources.Load 会反复打 IO。
+    /// 缓存以 id 为键，**连"没有图"也缓存**（null）—— 否则缺图的那几件会每帧重试。
+    /// </summary>
     private Sprite IconOf(string relicId)
     {
-        if (_catalog == null || _catalog.Relics == null) return null;
+        if (string.IsNullOrEmpty(relicId)) return null;
 
-        for (int i = 0; i < _catalog.Relics.Count; i++)
+        Sprite cached;
+        if (_iconCache.TryGetValue(relicId, out cached)) return cached;
+
+        Sprite icon = null;
+
+        if (_catalog != null && _catalog.Relics != null)
         {
-            RelicDef def = _catalog.Relics[i];
-            if (def != null && def.Id == relicId) return def.Icon;
+            for (int i = 0; i < _catalog.Relics.Count; i++)
+            {
+                RelicDef def = _catalog.Relics[i];
+                if (def != null && def.Id == relicId && def.Icon != null) { icon = def.Icon; break; }
+            }
         }
-        return null;
+
+        if (icon == null) icon = Resources.Load<Sprite>(RelicIconPath + relicId);
+
+        _iconCache[relicId] = icon;
+        return icon;
     }
 
     /// <summary>

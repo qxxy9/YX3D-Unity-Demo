@@ -13,6 +13,13 @@
 // 所以 key 从 EventDefId / 节点种类 派生，而不是从实例 id。
 // 这样"再放第三个宝箱"不需要任何新图。
 //
+// 【★ S92：事件类收成两档 —— 火堆一张图，其余全是问号】
+// 改动前四种事件各有一张图（火堆/宝箱/神龛/尸堆）。收的理由是**路径信息不可用**：
+// 事件节点摊在三列上，一局只走其中一列，多出来的图只是"每加一种事件就多一张要核的图"。
+// 现在：**火堆**独立（回血是路线决策，必须看得见），**宝箱/神龛/尸堆/祭坛**共用问号
+// （它们都是"顺路拿点什么"，抽到什么进面板才知道），**商店**独立（唯一的可预期交易）。
+// 旧图 chest / corpse_pile 留在 Resources 里没删：想恢复分图时改 KeyFor 一行即可。
+//
 // 【敌人节点为什么没有专属立绘，看起来却也不像方块】
 // 敌人节点说的是"前面有一场仗"，**不该剧透打的是谁**（那是进去才知道的事）。
 // 所以它只有一张通用的"战斗"标记，而不是把 slime.png 摆进走廊里。
@@ -20,6 +27,13 @@
 // 【缺图不报错，而且不是白方块】
 // 没有任何节点美术资源时，退化成一个**程序化生成的地图钉剪影**（灰度），
 // 由调用方按种类染色（绿=事件、蓝=战斗）——于是零美术资源时这套语义依然成立。
+//
+// 【★ 但"兜底"是开发期的安全网，不是给玩家看的外观（2026-11-19 补）】
+// 兜底地图钉**每种缺图节点都长成同一枚钉子**，只差颜色。实测后果：商店（金钉）和
+// 血锈的尸堆（绿钉）在走廊里像"同一族道具的两个变体"，玩家会来问"这两个是不是一类节点"。
+// 那是资产漏做伪装成设计选择 —— 所以现在每种节点都必须有自己的图，
+// 缺图由 GameFlowHost.ReportMissingNodeArt 当场报一条 Warning（同 key 只报一次）。
+// 节点图统一 512×512、透明背景；收尾工具见 Tools/node-art/finish_node_icon.py。
 
 using System.Collections.Generic;
 using UnityEngine;
@@ -33,18 +47,75 @@ public sealed class NodeArtLibrary
     /// <summary>敌人节点的通用 key（不指定打谁）。</summary>
     public const string EnemyKey = "enemy";
 
+    /// <summary>精英节点的 key（S61）：Resources/Nodes/elite —— 必须和普通战斗一眼分开。</summary>
+    public const string EliteKey = "elite";
+
+    /// <summary>Boss 节点的 key（S61）：Resources/Nodes/boss。</summary>
+    public const string BossKey = "boss";
+
     /// <summary>禁行节点的 key（Resources/Nodes/blocked）。</summary>
     public const string BlockedKey = "blocked";
 
-    /// <summary>事件定义 id 的前缀。剥掉它才是"种类" —— 让 resources 里的文件名干净一点。</summary>
-    public const string EventIdPrefix = "event_";
+    /// <summary>
+    /// 事件节点的 key（S92）：宝箱 / 神龛 / 尸堆 / 祭坛共用这一张「问号」。
+    /// 一局里**抽到什么就进什么**，进来才知道 —— 除了下面那个火堆。
+    /// </summary>
+    public const string EventKey = "event";
+
+    /// <summary>
+    /// 火堆（休息处）的事件定义 id。**只有它从问号里独立出来**（S92 第二次调整）。
+    ///
+    /// 【为什么火堆不能藏进问号】它是全图唯一的回血点，而玩家一条路平均只撞见 0.76 个
+    /// （40% 的局一个都没有）。回血是**路线决策**，不是惊喜：能看见，玩家才会算
+    /// "再打一场还是绕去火堆"；藏起来，这个决定就变成抽奖。
+    /// 而宝箱 / 神龛 / 尸堆都是"顺路拿点什么"，藏起来反而更有味道。
+    ///
+    /// 【为什么写成字符串常量而不是引用 EventNodeIds】本类在表现层，
+    /// 引用内容层只为了一个字符串不值得；代价是两边改名会不同步 ——
+    /// 所以 GameFlowHost.PlaceNode 缺图时会报 Warning，改坏了当场看得见。
+    /// </summary>
+    public const string RestSiteEventId = "event_rest_site";
+
+    /// <summary>未揭晓用的中性碑图 key（C 层）。与"问号"刻意区分：问号已经属于事件节点。</summary>
+    public const string UnknownKey = "unknown";
 
     private readonly Sprite _fallback;
     private readonly Dictionary<string, Sprite> _resolved = new Dictionary<string, Sprite>();
 
+    /// <summary>未揭晓用的碑图。null 也缓存一次（缺图时不该每次都去 Resources 里撞）。</summary>
+    private Sprite _unknown;
+    private bool _unknownLoaded;
+
     public NodeArtLibrary()
     {
         _fallback = BuildFallbackPin();
+    }
+
+    /// <summary>
+    /// "还没走到跟前"时用的中性碑图（C 层）。
+    ///
+    /// 【为什么缺图时返回 null 而不是兜底剪影】
+    /// 兜底剪影是"这个种类没有专属立绘"的降级，它仍然按种类染色（蓝=战斗、绿=事件）。
+    /// 拿它当"未知"等于把类型写在脸上 —— 遮蔽全失效，还看不出来是错的。
+    /// 宁可返回 null，让调用方明确关闭遮蔽（节点直接显示真实图标），行为可预测。
+    /// </summary>
+    public Sprite Unknown
+    {
+        get
+        {
+            if (_unknownLoaded) return _unknown;
+            _unknownLoaded = true;
+            _unknown = LoadConvention(UnknownKey);
+
+            if (_unknown == null)
+            {
+                Debug.LogWarning("[NodeArtLibrary] 缺 Resources/Nodes/unknown.png —— " +
+                                 "黑夜模式的「未揭晓」立牌不会生效（节点会直接显示真实图标）。" +
+                                 "补图：python Tools/node-art/make_unknown.py Assets/Resources/Nodes/unknown.png");
+            }
+
+            return _unknown;
+        }
     }
 
     public Sprite Fallback { get { return _fallback; } }
@@ -54,21 +125,31 @@ public sealed class NodeArtLibrary
 
     /// <summary>
     /// 节点种类 → 贴图 key。**这是"放一个文件就能加一种节点"那条约定的定义处。**
-    /// 事件定义 id 统一带 "event_" 前缀（见 PrototypeContent.EventNodeIds），剥掉即可。
+    ///
+    /// 【S92：eventDefId 已经不影响返回値了】所有事件共用一把「问号」。
+    /// 参数留着是因为**将来真出现"必须一眼认出来"的事件**（比如强制战斗的伏击点）时，
+    /// 这里就是唯一要改的一行 —— 那时它才重新有意义。现在传什么都返回 "event"。
     /// </summary>
     public static string KeyFor(MapNodeKind kind, string eventDefId)
     {
         if (kind == MapNodeKind.Enemy) return EnemyKey;
+
+        // 精英 / boss（S61）：各一张图。**这是"风险—回报"能成立的前提** ——
+        // 玩家必须在**走进去之前**就看出"这一排有个更硬的东西"，
+        // 否则他只有踩上去才知道，那就不叫取舍，叫埋伏。
+        if (kind == MapNodeKind.Elite) return EliteKey;
+        if (kind == MapNodeKind.Boss) return BossKey;
+
         if (kind == MapNodeKind.Blocked) return BlockedKey;
 
-        // 商店（S31）：独立一张图。放一张 Resources/Nodes/shop 进去就会自动用上；
-        // 没有图时走兜底剪影 + ColorForKind 的金色，也读得出"这是卖东西的"。
+        // 商店（S31）：独立一张图。它是全图唯一"可预期的交易"，必须能看见。
         if (kind == MapNodeKind.Shop) return "shop";
-        if (string.IsNullOrEmpty(eventDefId)) return "event";
 
-        return eventDefId.StartsWith(EventIdPrefix)
-            ? eventDefId.Substring(EventIdPrefix.Length)
-            : eventDefId;
+        // 火堆（S92）：独立一张图 —— 它是唯一"必须能看见"的事件，理由见 RestSiteEventId。
+        if (eventDefId == RestSiteEventId) return "rest_site";
+
+        // 其余事件：一律问号（S92，理由见文件头）。
+        return EventKey;
     }
 
     /// <summary>
@@ -80,6 +161,12 @@ public sealed class NodeArtLibrary
     {
         if (kind == MapNodeKind.Blocked) return new Color(0.72f, 0.30f, 0.28f);   // 兜底时也得读成"红的、别碰"
         if (kind == MapNodeKind.Shop) return new Color(0.86f, 0.72f, 0.28f);      // 金色 = 钱
+
+        // 精英 = 紫、boss = 深红（S61）。**兜底时也要分得开** ——
+        // 缺图的那天，这两种节点仍然得比"普通战斗（蓝）"更吓人一点。
+        if (kind == MapNodeKind.Elite) return new Color(0.62f, 0.42f, 0.95f);
+        if (kind == MapNodeKind.Boss) return new Color(0.86f, 0.26f, 0.30f);
+
         return kind == MapNodeKind.Enemy
             ? new Color(0.30f, 0.55f, 0.95f)
             : new Color(0.35f, 0.80f, 0.45f);

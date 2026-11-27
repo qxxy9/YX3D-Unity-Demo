@@ -1,0 +1,22 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2ba167e8505924548a8414d70961c324, type: 3}
+  m_Name: event_chest
+  m_EditorClassIdentifier: 
+  Id: event_chest
+  Title: "\u9508\u8680\u7684\u8865\u7ED9\u7BB1"
+  Description: "\u7BB1\u6263\u4E00\u78B0\u5C31\u788E\u4E86\u3002\u91CC\u9762\u7528\u6CB9\u5E03\u88F9\u7740\u4E00\u4EF6\u65E7\u4E1C\u897F\uFF0C\u6BD4\u8FD9\u5730\u65B9\u672C\u8EAB\u8FD8\u65E7\u3002\u7BB1\u5E95\u7ACB\u7740\u51E0\u6839\u9508\u9489\u3002"
+  Options:
+  - open_chest
+  - buy_chest
+  - leave_chest
+  PoolId: 

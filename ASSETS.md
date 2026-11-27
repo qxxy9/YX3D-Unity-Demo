@@ -22,7 +22,9 @@
 | `Assets/Script/**` | 全部 C# 代码 | 原创 | — | — | 可分发 |
 | `Assets/Resources/Cards/*.png` | 3 张卡面 + 1 张默认图 | AI 生成 | `_devlog/2026-10-16-*.md` 有生成记录 | 卡牌 UI | 可分发（见下"AI 生成"一节） |
 | `Assets/Resources/Enemies/{slime,spore}.png` | 敌人立绘 | AI 生成 | 同上，记录里写明提示词方向 | `EnemyArtLibrary` | 可分发 |
-| `Assets/Resources/Nodes/*.png` | 5 张节点图标（篝火/宝箱/岔路/红叉/问号） | AI 生成 | 同上 | `NodeArtLibrary` | 可分发 |
+| `Assets/Resources/Relics/relic_*.png` | 17 件遗物图标（256×256，透明底） | AI 生成 | 2026-11-22 新增；`Tools/relic-art/finish_relic_icon.py`（同"边缘采样背景色"判据）；缺图时遗物栏退回"分类色块 + 名字首字" | `RelicBarView.IconOf`（先读 `RelicDef.Icon`，再读 `Resources/Relics/<id>`）与 `CodexView` | 可分发 |
+| `Assets/Resources/Characters/{oathsworn,scavenger}.png` | 两个可玩角色的立绘（645×768 / 356×768，透明底） | AI 生成 | 2026-11-21 新增；提示词与收尾脚本见 `Tools/hero-art/`（`finish_hero_art.py` 用**边缘采样**判定背景色，因为模型会把"透明棋盘格"画进像素且右下角带水印） | `CharacterSelectView` 按 `Characters/<角色 id>` 直接加载；缺图退化成主色薄雾 | 可分发 |
+| `Assets/Resources/Nodes/*.png` | 节点图标。在用 7 张：`event`（问号，S92 起宝箱/神龛/尸堆/祭坛共用）/`rest_site`（火堆，独立）/`shop`/`enemy`/`elite`/`boss`/`blocked`；另有 2 张 `chest`/`corpse_pile` 暂时无人引用（保留以便恢复分图） | AI 生成 | 同上；2026-11-19 补 `corpse_pile`、`shop`（提示词与收尾脚本见 `Tools/node-art/`） | `NodeArtLibrary` | 可分发 |
 | `Assets/Resources/Shaders/EnemyBillboard.shader` | 立牌 shader | 原创 | — | 敌人/节点 | 可分发 |
 | `Assets/LeartesStudios/` | Abandoned Hospital 环境包（2 GB） | Asset Store 付费 | 购买记录 | 场景装饰 | 不分发（已忽略） |
 | `Assets/exit-8.fbx` + `Assets/exit-8.fbm/`（25 张贴图） | 关卡几何 + 全部贴图 | **疑似《The Exit 8》（KOTAKE CREATE, 2023）拆包资源** | 贴图名为 `exit8_alpha` / `block13` / `cafe_poster` / `cleaning_sign` 等，与那款游戏的走廊场景逐项对应 | **`SampleScene` 正在用** | ❗优先替换（见下） |

@@ -30,6 +30,20 @@ namespace Yx3d.Orchestration
         public int Act = 1;
 
         /// <summary>
+        /// 这一局是不是黑夜模式（S113）。三态，因为"没记录"和"记录了白天"是两回事：
+        ///   -1 = 这份存档没有这个概念（旧档）→ 回落到玩家的全局勾选，行为与从前一致
+        ///    0 = 白天
+        ///    1 = 黑夜
+        ///
+        /// 【为什么必须进存档，而不是继续只读 PlayerPrefs】
+        /// 黑夜改的不只是画面 —— 它会把非守门排的 × 换成真实内容，**地图结构因此不同**。
+        /// 那是"这一局怎么生成"的属性，和种子的地位一样，属于 run。
+        /// 只存在全局设置里的后果，用户实测报过：读一个黑夜的档时，如果全局开关恰好是关的，
+        /// 这一局就变成白天；反过来也一样 —— 档的模式被"最新一次勾选"顶掉了。
+        /// </summary>
+        public int NightMode = -1;
+
+        /// <summary>
         /// 收尾这一层的那个节点 id（由内容层装配）。
         ///
         /// 【为什么要装配而不是在核心层写 "node_boss"】层推进的判定必须知道"哪个节点是 boss"，
@@ -117,6 +131,16 @@ namespace Yx3d.Orchestration
         /// <summary>每回合能量。**派生自 Stats**，不再是可写的字段。</summary>
         public int EnergyPerTurn { get { return Stats.Get(StatKind.EnergyPerTurn); } }
 
+        /// <summary>
+        /// 已经付出的"永久生命上限代价"（S92：诅咒遗物「余烬之心」每打一场 −1）。
+        ///
+        /// 【为什么是一个数，而不是直接改基值】基值只该由"角色设计值"决定 ——
+        /// 读档时 SetBaseStats(60) 会把它重新写回 60，任何对基值的改动都会在这一刻蒸发
+        /// （"我明明打到只剩 40 上限了，读档变回 60"）。
+        /// 存成一条独立的修正量之后，RecalculateStats 每次都把它叠上去，
+        /// 而且它能跟着存档走（RunSnapshot.MaxHpPenalty）。
+        /// </summary>
+        public int MaxHpPenalty { get; private set; }
         /// <summary>手牌上限。**派生自 Stats**，不再是可写的字段（S24 前它是死字段）。</summary>
         public int HandSize { get { return Stats.Get(StatKind.HandSize); } }
 
@@ -168,7 +192,49 @@ namespace Yx3d.Orchestration
                 }
             }
 
-            PlayerMaxHp = Stats.Get(StatKind.MaxHp);
+            // 【S92】永久代价排在所有遗物修正之后 —— 它就是"最后再减掉的这一块"。
+            // 顺序在这里其实唯一：它是加区，和遗物的加区可交换；
+            // 但排在乘区之后会让"−1"被某个百分比遗物放大，那不是玩家理解的"少 1 点上限"。
+            if (MaxHpPenalty != 0)
+            {
+                Stats.Add(new StatAddModifier(StatKind.MaxHp, -MaxHpPenalty));
+            }
+
+            int maxHp = Stats.Get(StatKind.MaxHp);
+            if (maxHp < 1) maxHp = 1;     // 上限不许被削到 0 —— 那等于"一进场就死"
+            PlayerMaxHp = maxHp;
+        }
+
+        /// <summary>
+        /// 永久削掉 <paramref name="amount"/> 点生命上限（S92）。
+        ///
+        /// 【为什么夹在 1】上限 0 会让"进战斗时把血量设成上限"直接变成死亡。
+        /// 诅咒可以很疼，但不能变成一种没有预警的结算死法。
+        /// 【为什么同时夹当前血量】上限掉到当前血量以下时，血条会出现一段"高于最大值"的红色，
+        /// 下一场战斗开始时又会被夹回去 —— 玩家会看到数字自己变。这里当场夹掉，不留这个窗口。
+        /// </summary>
+        public void ReduceMaxHp(int amount)
+        {
+            if (amount <= 0) return;
+
+            int take = amount;
+            if (PlayerMaxHp - take < 1) take = PlayerMaxHp - 1;   // 下限 = 1
+            if (take <= 0) return;                               // 已经只剩 1 点上限：不再扣
+
+            MaxHpPenalty += take;
+            RecalculateStats();
+            if (PlayerHp > PlayerMaxHp) PlayerHp = PlayerMaxHp;
+        }
+
+        /// <summary>
+        /// 读档时**恢复**永久上限代价（S92）。和 ReduceMaxHp 的区别只有一个：
+        /// 这里不夹当前血量 —— 血量由快照自己按顺序写，夹两次会让"读档后少 1 点血"。
+        /// </summary>
+        public void SetMaxHpPenalty(int penalty)
+        {
+            if (penalty < 0) penalty = 0;
+            MaxHpPenalty = penalty;
+            RecalculateStats();
         }
 
         /// <summary>
@@ -191,6 +257,23 @@ namespace Yx3d.Orchestration
             if (delta > 0) PlayerHp += delta;
             if (PlayerHp > PlayerMaxHp) PlayerHp = PlayerMaxHp;
             return true;
+        }
+
+        /// <summary>
+        /// 回血，**夹到上限**，返回实际回复量（0 = 已经满血）。
+        ///
+        /// 【为什么单独一个方法】改 PlayerHp 的地方越来越多（遗物、事件、层间恢复），
+        /// 每处各写一次 `if (hp > max) hp = max` 就等于有 N 个地方可能忘记夹。
+        /// 这里把"不许超过上限"关在一个入口里。
+        /// </summary>
+        public int Heal(int amount)
+        {
+            if (amount <= 0) return 0;
+
+            int before = PlayerHp;
+            int after = before + amount;
+            PlayerHp = after > PlayerMaxHp ? PlayerMaxHp : after;
+            return PlayerHp - before;
         }
 
         /// <summary>玩家牌组（CardSpec.Id 列表）。本轮是固定牌组，不做牌组构建。</summary>
@@ -227,6 +310,15 @@ namespace Yx3d.Orchestration
 
         public int Seed;
 
+        /// <summary>
+        /// 这一局是谁在走（S102，CharacterIds）。
+        ///
+        /// 【为什么是本局的状态，而不是全局配置】同一台机器上可以"这局用守誓者、下局用拾荒者"，
+        /// 而存档必须记住是哪一局 —— 否则读档会把拾荒者读成守誓者（牌组/血量/池全错）。
+        /// 空字符串 = 旧档（那时没有角色概念），按默认角色处理。
+        /// </summary>
+        public string CharacterId = string.Empty;
+
         private Rng _rng;
 
         /// <summary>
@@ -262,6 +354,15 @@ namespace Yx3d.Orchestration
 
         /// <summary>已打了多少场（用来给每场战斗派生不同的洗牌种子，保证可复现）。</summary>
         public int CombatCount;
+
+        /// <summary>
+        /// 本局一共**打倒**了多少个敌人（S69，只用于结束界面的统计）。
+        ///
+        /// 【为什么不从 ResolvedNodes 反推】排里消耗的节点不等于打过的仗：
+        /// 事件节点、商店、以及"同排另外两个被连带消耗"都会污染那个数。
+        /// 这一条是**事实计数**，只在敌人真的倒下时 +1。
+        /// </summary>
+        public int EnemiesKilled;
 
         public bool IsNodeResolved(string nodeId)
         {

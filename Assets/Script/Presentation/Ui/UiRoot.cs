@@ -88,12 +88,30 @@ public static class UiRoot
 
     private static void EnsureInternal()
     {
-        if (_ready) return;
-        _ready = true;
+        // 【★ 2026-11-16 修：静态缓存活不过场景切换】
+        //
+        // `_ready` 只说明"初始化过一次"。但画布和 EventSystem 都是**场景对象** ——
+        // LoadScene 会把它们连同旧场景一起销毁，而 `_ready` 仍是 true，
+        // 于是下一次 `CreateLayer` 直接去摸一个已销毁的 Canvas：
+        //   MissingReferenceException: The object of type 'Canvas' has been destroyed...
+        //
+        // 后果远比"抛个异常"严重：异常发生在 `GameFlowHost.Start → BuildUi` 里，
+        // Start 就此中断，后面的 `Flow.Initialize()` 从没跑过 ——
+        // 模式机没有当前模式，节点触发的请求全部进了收件箱后被 `Commit` 静默丢弃。
+        // 玩家看到的就是：场景能走、节点在、但走进去毫无反应。
+        //
+        // 判据改成"对象还在不在"（Unity 的伪 null 会正确判断已销毁对象），
+        // 而不是一个再也翻不回来的布尔开关。
+        bool canvasAlive = _canvas != null;
+        bool fontAlive = _font != null;
+        bool hasEventSystem = EventSystem.current != null;
 
-        _font = ResolveFont();
-        _canvas = ResolveCanvas();
-        ResolveEventSystem();
+        if (_ready && canvasAlive && fontAlive && hasEventSystem) return;
+
+        _ready = true;
+        if (!fontAlive) _font = ResolveFont();
+        if (!canvasAlive) _canvas = ResolveCanvas();
+        if (!hasEventSystem) ResolveEventSystem();
     }
 
     private static Canvas ResolveCanvas()

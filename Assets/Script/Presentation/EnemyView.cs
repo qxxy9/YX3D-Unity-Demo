@@ -84,12 +84,27 @@ public class EnemyView : MonoBehaviour
     //  状态
     // ————————————————————————————————————————————————
 
-    private Transform _sign;                 // 立牌本体（pivot 在底边）
-    private Renderer _signRenderer;
-    private BoxCollider _collider;
-    private Transform _shadow;
-    private Renderer _shadowRenderer;
-    private Transform _bars;
+    // ——— 外观引用：预制体里预先挂好就复用，为空则运行时自建 ———
+    //
+    // 【为什么要可序列化】预制体化的关键不是"看起来像 prefab"，而是**引用由资产保存**：
+    // 美术把 Sign 换成模型、把阴影换成贴花，代码一行都不用改。
+    // 如果仍然在运行时 new 子物体，那预制体里改了什么都不会生效。
+    [SerializeField] private Transform _sign;                 // 立牌本体（pivot 在底边）
+    [SerializeField] private Renderer _signRenderer;
+    [SerializeField] private BoxCollider _collider;
+    [SerializeField] private Transform _shadow;
+    [SerializeField] private Renderer _shadowRenderer;
+    [SerializeField] private Transform _bars;
+
+    /// <summary>
+    /// 这个实例是不是从预制体来的（由宿主在 Instantiate 之后设置）。
+    ///
+    /// 【为什么要这个标记】预制体的"契约"是它提供 Sign / Shadow / Bars 三个插槽。
+    /// 美术在 prefab 里删掉一个时，如果没有这个标记，代码会**默默新建一个** ——
+    /// 画面看起来正常，但你改的美术没了。这种静默降级比报错难查得多，
+    /// 所以"来自预制体却缺件"必须喊出来。
+    /// </summary>
+    private bool _fromPrefab;
     private Transform _barFill;
     private Renderer _barFillRenderer;
     private Renderer _barBackRenderer;
@@ -183,6 +198,40 @@ public class EnemyView : MonoBehaviour
     /// <param name="art">立绘。为 null 时用兜底剪影（见 EnemyArtLibrary）。</param>
     /// <param name="height">立牌世界高度（米）。宽度按贴图比例自动算。</param>
     /// <param name="baseColor">底色。**只有用兜底剪影时才该传种类色**；有专属立绘时传白，否则会把画好的图染色。</param>
+#if UNITY_EDITOR
+    /// <summary>
+    /// 仅编辑器：把一份"干净"的视觉骨架搭出来，供保存成预制体。
+    /// 不调用 Initialize（那需要真实的美术与位置），只建结构并把引用写回字段。
+    /// </summary>
+    public void EditorBuildSkeleton()
+    {
+        if (_mpb == null) _mpb = new MaterialPropertyBlock();
+
+        BuildShadow(transform);
+        BuildSign(transform);
+        BuildBars(transform);
+    }
+#endif
+
+    /// <summary>由宿主在"用预制体实例化"之后调用，用于验证预制体的插槽是否齐全。</summary>
+    public void MarkFromPrefab()
+    {
+        _fromPrefab = true;
+    }
+
+    /// <summary>
+    /// 校验预制体契约：三个插槽都得有。
+    /// 缺件时**报错并说明怎么修**，而不是静默重建 —— 否则美术的改动会被吞掉。
+    /// </summary>
+    private void ValidateSkin(string slot, bool present)
+    {
+        if (present || !_fromPrefab) return;
+
+        Debug.LogError("[EnemyView] 预制体缺插槽「" + slot + "」：" + name +
+                       "。请检查 Assets/Resources/Enemies/EnemyBillboard.prefab 的引用是否还在" +
+                       "（删了子物体就会这样）。本次已用代码兜底重建，但美术改动等于没生效。", this);
+    }
+
     public void Initialize(Sprite art, float height, Color baseColor)
     {
         if (_built) return;
@@ -215,6 +264,18 @@ public class EnemyView : MonoBehaviour
 
     private void BuildShadow(Transform parent)
     {
+        // 预制体里已经有阴影 → 直接复用（美术可以换成贴花/别的网格）
+        if (_shadow != null)
+        {
+            if (_shadowRenderer == null) _shadowRenderer = _shadow.GetComponent<Renderer>();
+            if (_shadowRenderer == null)
+                Debug.LogError("[EnemyView] 预制体的 Shadow 上没有 Renderer（" + name + "）", this);
+            // 预制体里的 Quad 往往是空的（网格/材质是运行时生成的，存不进 prefab）→ 补上
+            QuadVisualKit.Ensure(_shadow.gameObject, CenterQuad(), ShadowMaterial());
+            return;
+        }
+        ValidateSkin("Shadow", false);
+
         GameObject go = new GameObject("Shadow");
         go.transform.SetParent(parent, false);
         // 躺平：绕 X 转 90° 后 quad 的法线朝上，local y 轴对应世界 +Z（阴影的"进深"）
@@ -228,6 +289,16 @@ public class EnemyView : MonoBehaviour
 
     private void BuildSign(Transform parent)
     {
+        // 预制体里已经有立牌 → 复用（可以换成模型、带特效的 quad 等）
+        if (_sign != null)
+        {
+            if (_signRenderer == null) _signRenderer = _sign.GetComponent<Renderer>();
+            if (_collider == null) _collider = _sign.GetComponent<BoxCollider>();
+            QuadVisualKit.Ensure(_sign.gameObject, SignQuad(), MaterialFor(_art));
+            return;
+        }
+        ValidateSkin("Sign", false);
+
         GameObject go = new GameObject("Sign");
         go.transform.SetParent(parent, false);
 
@@ -245,6 +316,9 @@ public class EnemyView : MonoBehaviour
 
     private void BuildBars(Transform parent)
     {
+        if (_bars != null) return;
+        ValidateSkin("Bars", false);
+
         GameObject root = new GameObject("Bars");
         root.transform.SetParent(parent, false);
         _bars = root.transform;

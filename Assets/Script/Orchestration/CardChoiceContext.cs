@@ -79,8 +79,14 @@ namespace Yx3d.Orchestration
         /// 事件节点。选项可能来自节点的固定列表，也可能来自节点引用的池（问号事件）。
         /// 两者都填 = 配错，报可见错误 —— 不悄悄挑一个。
         /// </summary>
+        /// <param name="availableGold">
+        /// 玩家当前金币；-1 = 不做"付得起"检查（测试与旧调用方）。
+        /// 【为什么在这里判】"付不起"是**选项的前置条件**，不是结算时的失败 ——
+        /// 面板是点一下就生效、不能撤销的，让玩家点完才知道钱不够是最差的时序。
+        /// </param>
         public void BeginEvent(EventNodeSpec spec, string mapNodeId,
-                               ICardLibrary library, ICardPoolCatalog pools, Rng rng)
+                               ICardLibrary library, ICardPoolCatalog pools, Rng rng,
+                               int availableGold = -1)
         {
             BeginOffer();
             Source = CardOptionSource.EventNode;
@@ -121,7 +127,7 @@ namespace Yx3d.Orchestration
                 return;
             }
 
-            Fill(FixedListOptions(spec.Options, spec.OptionDestination, library));
+            Fill(FixedListOptions(spec.Options, spec.OptionDestination, library, availableGold));
         }
 
         /// <summary>
@@ -238,7 +244,8 @@ namespace Yx3d.Orchestration
         /// </summary>
         private static List<CardOption> FixedListOptions(IReadOnlyList<string> ids,
                                                         CardOptionDestination destination,
-                                                        ICardLibrary library)
+                                                        ICardLibrary library,
+                                                        int availableGold)
         {
             List<CardOption> result = new List<CardOption>();
             if (ids == null) return result;
@@ -248,9 +255,28 @@ namespace Yx3d.Orchestration
             {
                 CardSpec card;
                 if (library == null || !library.TryGet(ids[i], out card)) continue;
+
+                // 【S72：买不起的选项不上面板】玩家看到的每一张牌都必须是"点得下去"的。
+                // 反例：显示一张写着"花费 30 金币"的卡、点下去才发现只有 10 块 ——
+                // 那种事在事件面板上无法撤销，也没有第二眼线索。
+                if (availableGold >= 0 && SpendGoldOf(card) > availableGold) continue;
+
                 result.Add(new CardOption(new CardInstance(uid++, ids[i]), destination));
             }
             return result;
+        }
+
+        /// <summary>一张卡的"总价"（同一张卡挂多条 SpendGold 时累加）。</summary>
+        public static int SpendGoldOf(CardSpec card)
+        {
+            if (card == null || card.Effects == null) return 0;
+
+            int sum = 0;
+            for (int i = 0; i < card.Effects.Count; i++)
+            {
+                if (card.Effects[i].Kind == EffectKind.SpendGold) sum += card.Effects[i].Magnitude;
+            }
+            return sum;
         }
 
         /// <summary>同一趟里把 Options 与它的投影一起重建 —— 只有这一处写它们。</summary>

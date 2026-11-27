@@ -291,6 +291,39 @@ namespace Yx3d.Content
         /// 用的是"先按 z 排序、再贪心切段"：只要和当前排的**第一个** z 差超过容差就另起一排。
         /// 不用"两两比较"是因为那会把三排串成一排（A~B 近、B~C 近、A~C 远）。
         /// </summary>
+        /// <summary>
+        /// 这一局**已经打到第几排**（按 Z 排序的排号，1 起）。0 = 一排都还没过。
+        ///
+        /// 【为什么不用 id 里的数字】节点 id（node_r7c）确实带排号，但那是**命名约定**，
+        /// 而排本身是几何事实（同 Z 的一组）。用 Group 的排序结果来数，
+        /// 换一种命名（或手写地图）也照样成立。
+        ///
+        /// 【为什么在这里而不是在结束界面里算】这条数会被断言盯（AW3）：
+        /// "打赢了第 3 排的节点 ⇒ 结束界面说第 3 排"，而表现层测不了。
+        /// </summary>
+        public static int ResolvedRowCount(List<MapNodeSpec> nodes, System.Func<string, bool> isResolved)
+        {
+            if (nodes == null || isResolved == null) return 0;
+
+            List<NodeRow> rows = Group(nodes);
+            int reached = 0;
+
+            for (int r = 0; r < rows.Count; r++)
+            {
+                List<int> idx = rows[r].Indices;
+                for (int i = 0; i < idx.Count; i++)
+                {
+                    if (isResolved(nodes[idx[i]].Id))
+                    {
+                        reached = r + 1;   // 排号从 1 起
+                        break;
+                    }
+                }
+            }
+
+            return reached;
+        }
+
         public static List<NodeRow> Group(List<MapNodeSpec> nodes)
         {
             List<NodeRow> rows = new List<NodeRow>();

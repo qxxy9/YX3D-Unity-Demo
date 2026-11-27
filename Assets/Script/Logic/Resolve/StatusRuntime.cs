@@ -68,6 +68,29 @@ namespace Yx3d.Logic
     /// 【为什么先清零再扣血】扣血会发事件，事件可能被别的逻辑消费（表现层、将来可能的
     /// "受伤时"触发）。要是那一步又读到 Deferred 还在，就会重复结算 —— 先清零是幂等的保证。
     /// </summary>
+    /// <summary>
+    /// 加固：自己回合开始时获得等量护甲。
+    ///
+    /// 【顺序很关键】玩家回合：BeginPlayerTurn 先清甲再跑 OnTurnStart ——
+    /// 所以这里加上的甲是"本回合新拿到的"，不会被自己的清甲抹掉。
+    /// 敌人回合：RunEnemyTurn 在敌人出手前跑 OnTurnStart，甲先上再挨打，语义一致。
+    /// </summary>
+    public sealed class FortifyHook : IStatusTurnHook
+    {
+        public static readonly FortifyHook Instance = new FortifyHook();
+
+        private FortifyHook() { }
+
+        public void OnOwnerTurnStart(StatusTurnContext ctx)
+        {
+            int amount = ctx.Owner.GetStatus(StatusKind.Fortify);
+            if (amount <= 0) return;
+
+            ctx.Owner.Block += amount;
+            if (ctx.Sink != null) ctx.Sink.Emit(new BlockGainedEvent(ctx.Owner.Id, amount));
+        }
+    }
+
     public sealed class DeferredPayoutHook : IStatusTurnHook
     {
         public static readonly DeferredPayoutHook Instance = new DeferredPayoutHook();
@@ -78,6 +101,15 @@ namespace Yx3d.Logic
         {
             int pending = ctx.Owner.GetStatus(StatusKind.Deferred);
             if (pending <= 0) return;
+
+            // 【S81：挂上的那一次不结账】见 CombatantState.DeferredArmed。
+            // 敌人挂 Deferred 的时机就是敌人回合，紧接着就是玩家回合开始 ——
+            // 若在这里直接扣，"延迟"和"即时"对玩家是同一件事（实测被当成 bug 报上来）。
+            if (ctx.Owner.DeferredArmed)
+            {
+                ctx.Owner.DeferredArmed = false;
+                return;
+            }
 
             ctx.Owner.SetStatus(StatusKind.Deferred, 0);
             ctx.Damage.ApplyDirect(ctx.Owner, pending, ctx.Sink, null);

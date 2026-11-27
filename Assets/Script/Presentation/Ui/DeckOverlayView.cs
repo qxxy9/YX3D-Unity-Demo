@@ -40,6 +40,9 @@ public class DeckOverlayView : MonoBehaviour
         Draw = 0,
         Discard = 1,
         Deck = 2,
+
+        /// <summary>本场已离场的牌（能力牌 / 消耗牌）。战斗外没有意义，跟着前后两页一起隐藏。</summary>
+        Exhaust = 3,
     }
 
     private const float GridGap = 18f;
@@ -58,9 +61,11 @@ public class DeckOverlayView : MonoBehaviour
     private Text _hint;
     private Text _empty;
 
-    private readonly Button[] _tabButtons = new Button[3];
-    private readonly Image[] _tabBgs = new Image[3];
-    private readonly Text[] _tabLabels = new Text[3];
+    private const int TabCount = 4;
+
+    private readonly Button[] _tabButtons = new Button[TabCount];
+    private readonly Image[] _tabBgs = new Image[TabCount];
+    private readonly Text[] _tabLabels = new Text[TabCount];
 
     private readonly List<CardView> _cards = new List<CardView>();
     private readonly List<CardInstance> _buffer = new List<CardInstance>();
@@ -167,8 +172,8 @@ public class DeckOverlayView : MonoBehaviour
 
         BuildCloseButton();
 
-        // 页签栏（三个都建好，非战斗时把前两个藏起来）
-        for (int i = 0; i < 3; i++)
+        // 页签栏（四个都建好，非战斗时把前三个藏起来）
+        for (int i = 0; i < TabCount; i++)
         {
             int index = i;
             RectTransform rt = NewRect("Tab" + i, _panel);
@@ -252,18 +257,24 @@ public class DeckOverlayView : MonoBehaviour
     {
         if (_flow == null) return;
 
-        bool inCombat = _flow.Combat != null && _flow.Combat.Manager != null
-                        && _flow.Combat.Manager.State != null;
+        // 【★ S89：判据改成"当前模式是不是战斗"】
+        // 原来判的是 `_flow.Combat.Manager != null` —— 而**战斗结束后没有任何地方把它置空**
+        // （全代码库搜不到 `Manager = null`）。于是打过第一场之后，这个值永远是 true：
+        // 探索时点开牌组，会看到「抽牌堆 / 弃牌堆 / 已消耗」三页，内容还是上一场战斗的残留。
+        // 用户看到的就是这个：在走廊里看卡组，顶上有「已消耗 0」。
+        bool inCombat = _flow.Modes.CurrentId == GameModeId.Combat;
 
-        // 非战斗时抽/弃牌堆没有意义 —— 藏起来，而不是显示两个 0
-        for (int i = 0; i < 2; i++)
+        // 非战斗时只留「牌组」这一页 —— 其余三页（含**已消耗**）都没有意义。
+        // 【为什么循环上界从 3 改成 TabCount】原来是 `i < 3`，正好漏掉索引 3 = 已消耗，
+        // 于是"非战斗"时唯一露着的反而是最没意义的那一页。
+        for (int i = 0; i < TabCount; i++)
         {
-            bool show = inCombat;
+            bool show = inCombat || (Tab)i == Tab.Deck;
             if (_tabButtons[i] != null && _tabButtons[i].gameObject.activeSelf != show)
                 _tabButtons[i].gameObject.SetActive(show);
         }
 
-        if (!inCombat && (_tab == Tab.Draw || _tab == Tab.Discard)) _tab = Tab.Deck;
+        if (!inCombat && _tab != Tab.Deck) _tab = Tab.Deck;
 
         Collect(_buffer);
 
@@ -301,7 +312,8 @@ public class DeckOverlayView : MonoBehaviour
         {
             CombatState state = _flow.Combat.Manager != null ? _flow.Combat.Manager.State : null;
             List<CardInstance> pile = state == null ? null
-                                    : (_tab == Tab.Draw ? state.DrawPile : state.DiscardPile);
+                                    : (_tab == Tab.Draw ? state.DrawPile
+                                       : (_tab == Tab.Discard ? state.DiscardPile : state.ExhaustPile));
             if (pile != null) into.AddRange(pile);
         }
 
@@ -394,6 +406,7 @@ public class DeckOverlayView : MonoBehaviour
         {
             case Tab.Draw: return "抽牌堆 · " + count + " 张　（还没抽到的）";
             case Tab.Discard: return "弃牌堆 · " + count + " 张";
+            case Tab.Exhaust: return "已消耗 · " + count + " 张　（这些牌本场不会再出现）";
             default: return "牌组 · " + count + " 张";
         }
     }
@@ -402,7 +415,7 @@ public class DeckOverlayView : MonoBehaviour
     {
         string s = "Tab 或 Esc 关闭　·　点击面板外也可关闭";
 
-        if ((_tab == Tab.Draw || _tab == Tab.Discard) && !_faithfulPileOrder)
+        if (_tab != Tab.Deck && !_faithfulPileOrder)
             s += "　·　只显示内容，按名称排序（不显示抽取顺序）";
 
         if (grid.Overflow)
@@ -413,9 +426,9 @@ public class DeckOverlayView : MonoBehaviour
 
     private void UpdateTabVisuals(bool inCombat)
     {
-        string[] names = { "抽牌堆", "弃牌堆", "牌组" };
+        string[] names = { "抽牌堆", "弃牌堆", "牌组", "已消耗" };
 
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < TabCount; i++)
         {
             if (_tabBgs[i] == null) continue;
 
@@ -436,7 +449,9 @@ public class DeckOverlayView : MonoBehaviour
         if (!inCombat) return 0;
         CombatState state = _flow.Combat.Manager != null ? _flow.Combat.Manager.State : null;
         if (state == null) return 0;
-        return tab == Tab.Draw ? state.DrawPile.Count : state.DiscardPile.Count;
+        if (tab == Tab.Draw) return state.DrawPile.Count;
+        if (tab == Tab.Discard) return state.DiscardPile.Count;
+        return state.ExhaustPile.Count;
     }
 
     private static string Signature(Tab tab, List<CardInstance> cards)

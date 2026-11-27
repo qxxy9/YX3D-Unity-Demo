@@ -30,19 +30,23 @@ public class PlayerHudView : MonoBehaviour
     private const float BarW = 280f;
     private const float BarH = 18f;
 
-    private static readonly Color HpColor = new Color(0.78f, 0.25f, 0.22f);
+    // 【S55】三色进 UI 主题（属性形式见 CardView 的说明）。
+    // 低血色**不进主题**：它不是"风格"，而是"快死了"的警示信号，
+    // 调色板时不该被顺手改掉 —— 那是玩法信息，不是外观。
+    private static Color HpColor { get { return UiTheme.Hp; } }
     private static readonly Color HpLowColor = new Color(0.94f, 0.40f, 0.26f);
-    private static readonly Color BlockColor = new Color(0.30f, 0.53f, 0.78f);
-    private static readonly Color EnergyColor = new Color(0.93f, 0.74f, 0.32f);
+    private static Color BlockColor { get { return UiTheme.Block; } }
+    private static Color EnergyColor { get { return UiTheme.Energy; } }
 
     private GameFlow _flow;
     private CombatPresenter _presenter;
 
+    /// <summary>状态 chip 行（力量 / 虚弱 / 易伤 / 荆棘 / 加固 …）。见 StatusChipsView 文件头。</summary>
+    private StatusChipsView _statusChips;
+
     private GameObject _content;
     private Text _hpText;
 
-    /// <summary>金币（S31）。和血量同一套口径：读的是**局内**余额（Run.Gold），不是战斗内的。</summary>
-    private Text _goldText;
     private Image _hpFill;
     private RectTransform _hpFillRt;
     private GameObject _blockBadge;
@@ -117,14 +121,8 @@ public class PlayerHudView : MonoBehaviour
                                  TextAnchor.MiddleCenter, Color.white);
         UiKit.Stretch(_blockText.rectTransform);
 
-        // ——— 金币（S31）———
-        // 放在护甲徽章右边：它和护甲一样是"跨战斗保留的持有物"，视觉上归一组。
-        // 【为什么不做图标】现在还没有美术资源 —— 一个"◆"字符 + 数字已经够读，
-        // 比画一个只有占位框的图标诚实。
-        _goldText = UiKit.Label("Gold", contentRt, 17, FontStyle.Bold, TextAnchor.MiddleLeft,
-                                new Color(0.96f, 0.80f, 0.36f));
-        UiKit.Place(_goldText.rectTransform, 120f, 72f, 110f, 26f);
-        _goldText.text = "◆ 0";
+        // 【S52】金币已搬到右上角的 GoldBadgeView（见那个文件头）：
+        // 它是整局资源、探索时也要看，挂在这块"只在战斗内显示"的面板里既小又会被一起隐藏。
 
         // ——— 能量球 ———
         RectTransform orbRt = UiKit.Rect("Energy", contentRt);
@@ -142,6 +140,24 @@ public class PlayerHudView : MonoBehaviour
         _energyMax = UiKit.Label("Max", orbRt, 13, FontStyle.Bold,
                                  TextAnchor.MiddleCenter, new Color(0.28f, 0.20f, 0.05f));
         UiKit.Place(_energyMax.rectTransform, 0f, 50f, 84f, 18f);
+
+        // ——— 状态 chip 行（S51）———
+        // 放在 HUD 面板正上方：看血量的那一眼就能顺带扫到状态，不用抬头。
+        //
+        // 【★ S53 修正】上一版这里写着"它是面板的子物体，所以 SetVisible(false) 时会一起隐藏"，
+        // 但 SetParent 传的是 transform（根），而 SetVisible 只关 _content —— 注释和实现不一致。
+        // 后果：战斗结束后整块 HUD 消失，**状态 chip 行留在原地**，一直显示上一场的
+        // "力量 2 / 虚弱 1"，看起来像"状态跨战斗继承了"。而这个 bug 只在真机上看得见
+        // （无头测试没有 GameObject），所以它活了两个版本。
+        //
+        // 现在真的挂到 _content 下，坐标换算成 content 内坐标：
+        // content 是 stretch 的、左下 pivot (0,0)，所以 x 从 24 改 0、y 从 24+PanelH+8 改 PanelH+8。
+        GameObject chipsAnchor = new GameObject("StatusChipsAnchor", typeof(RectTransform));
+        chipsAnchor.transform.SetParent(_content.transform, false);
+        RectTransform chipsRt = (RectTransform)chipsAnchor.transform;
+        UiKit.Anchor(chipsRt, 0f, 0f, new Vector2(0f, PanelH + 8f), new Vector2(PanelW, 24f));
+
+        _statusChips = StatusChipsView.Create(chipsRt, PanelW, true, true);
 
         SetVisible(false);
     }
@@ -161,13 +177,13 @@ public class PlayerHudView : MonoBehaviour
         CombatState state = manager.State;
         SetVisible(true);
 
+        if (_statusChips != null) _statusChips.Refresh(state.Player);
+
         int hp = _presenter.PlayerHp;
         int max = Mathf.Max(1, _presenter.PlayerMaxHp);
         float ratio = Mathf.Clamp01((float)hp / max);
 
         _hpText.text = hp + " / " + max;
-
-        if (_goldText != null && _flow.Run != null) _goldText.text = "◆ " + _flow.Run.Gold;
 
         float fillW = (BarW - 4f) * ratio;
         _hpFillRt.sizeDelta = new Vector2(fillW, BarH - 4f);

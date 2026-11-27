@@ -61,7 +61,9 @@ public static class UiKit
         RectTransform rt = Rect(name, parent);
         Text t = rt.gameObject.AddComponent<Text>();
         t.font = UiRoot.UiFont;
-        t.fontSize = size;
+        // 字号统一走主题缩放：20 个视图里写的是相对大小（13 小字 / 17 正文 / 34 标题），
+        // 于是"整体放大一点"只需要改资产里一个数，相对关系不会乱。
+        t.fontSize = UiTheme.Font(size);
         t.fontStyle = style;
         t.alignment = anchor;
         t.color = color;
@@ -86,7 +88,7 @@ public static class UiKit
     {
         RectTransform rt = Rect(name, parent);
         Image img = rt.gameObject.AddComponent<Image>();
-        img.sprite = UiSprites.FillRect(radius);
+        img.sprite = UiSprites.FillRect(UiTheme.Radius(radius));
         img.type = Image.Type.Sliced;
         img.color = color;
         img.raycastTarget = false;
@@ -97,7 +99,7 @@ public static class UiKit
     public static Image Edge(string name, Transform parent, int radius, int width, Color color)
     {
         Image img = Panel(name, parent, radius, color);
-        img.sprite = UiSprites.OutlineRect(radius, width);
+        img.sprite = UiSprites.OutlineRect(UiTheme.Radius(radius), UiTheme.EdgeWidth(width));
         Stretch(img.rectTransform);
         return img;
     }
@@ -118,7 +120,7 @@ public static class UiKit
     {
         RectTransform rt = Rect(name, parent);
         Image img = rt.gameObject.AddComponent<Image>();
-        img.sprite = UiSprites.OutlineCircle(diameter, width);
+        img.sprite = UiSprites.OutlineCircle(diameter, UiTheme.EdgeWidth(width));
         img.color = color;
         img.raycastTarget = false;
         Stretch(rt);

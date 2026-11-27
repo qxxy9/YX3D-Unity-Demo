@@ -1,0 +1,17 @@
+yx3d-save v1
+seed=36566988
+character=scavenger
+act=1
+hp=52
+maxHp=52
+gold=99
+combats=6
+x=0.210233778
+z=4.522626
+yaw=-4.48978853
+pitch=0
+node=node_r1c
+encounter=spore_solo
+deck=strike,strike,corrode,defend,defend,quick_turn,hollow_ring
+relics=relic_wide_pouch,relic_hunters_mark
+resolved=
