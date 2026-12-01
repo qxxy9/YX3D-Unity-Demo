@@ -373,7 +373,8 @@ public class MapNodeTrigger : MonoBehaviour
                 GameModeId.Combat,
                 "node",
                 ModePriority.MapNode,
-                new CombatEntryPayload(NodeId, EncounterId, RewardRelicCount)));
+                new CombatEntryPayload(NodeId, EncounterId, RewardRelicCount,
+                                       Kind == MapNodeKind.Boss)));
 
             Debug.Log("[MapNodeTrigger] 走进" + KindName(Kind) + "节点 " + NodeId
                       + "，已请求进入战斗（遭遇：" + EncounterId

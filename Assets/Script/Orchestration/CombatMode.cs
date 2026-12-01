@@ -26,11 +26,22 @@ namespace Yx3d.Orchestration
         /// </summary>
         public int RewardRelicCount;
 
-        public CombatEntryPayload(string nodeId, string encounterId, int rewardRelicCount = 0)
+        /// <summary>
+        /// 这场是不是"Boss 级"的掉落（S134）：是的话遗物优先从 Boss 池里抽。
+        ///
+        /// 【为什么也放在负载上】和 RewardRelicCount 同一个理由 ——
+        /// "哪一场算 Boss"是内容的事实（MapNodeKind），不是模式的规则。
+        /// 让 CombatMode 自己判断会把地图表塞进模式机。
+        /// </summary>
+        public bool BossRelic;
+
+        public CombatEntryPayload(string nodeId, string encounterId, int rewardRelicCount = 0,
+                                  bool bossRelic = false)
         {
             NodeId = nodeId;
             EncounterId = encounterId;
             RewardRelicCount = rewardRelicCount;
+            BossRelic = bossRelic;
         }
     }
 
@@ -42,6 +53,9 @@ namespace Yx3d.Orchestration
 
         /// <summary>本场赢了该掉几件遗物（进战斗时从负载抄下来）。</summary>
         private int _rewardRelicCount;
+
+        /// <summary>这场掉落要不要优先给 Boss 池（S134）。</summary>
+        private bool _rewardBossRelic;
 
         /// <summary>
         /// 这一场装配出来的钩子（S92）。只在退出时用一次 —— "战斗结束"型遗物
@@ -61,6 +75,7 @@ namespace Yx3d.Orchestration
 
             CombatEntryPayload entry = payload as CombatEntryPayload;
             _rewardRelicCount = entry != null ? entry.RewardRelicCount : 0;
+            _rewardBossRelic = entry != null && entry.BossRelic;
 
             EncounterSpec spec = ResolveEncounter(entry);
             if (spec == null)
@@ -246,7 +261,7 @@ namespace Yx3d.Orchestration
             if (manager == null || manager.Outcome != CombatOutcome.Victory) return;
 
             EventSink sink = new EventSink();
-            RelicDrops.Grant(_flow.Run, _rewardRelicCount, sink);
+            RelicDrops.Grant(_flow.Run, _rewardRelicCount, sink, _rewardBossRelic);
             _flow.Choice.Absorb(sink);
         }
 

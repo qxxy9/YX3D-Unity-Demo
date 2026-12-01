@@ -47,6 +47,12 @@ public static class StatusIconLibrary
             case StatusKind.Deferred: return "deferred";
             case StatusKind.Thorns: return "thorns";
             case StatusKind.Fortify: return "fortify";
+
+            // 【S127 补：加状态时漏了这一行】TempStrength 是 S125 新增的，
+            // 但 StatusKey 的 switch 没跟着加 —— 于是锐气永远拿不到图标，
+            // 即使资源做好了也会静默回退成文字。加状态时最容易被忘的就是这种"映射表"。
+            case StatusKind.TempStrength: return "temp_strength";
+
             default: return null;
         }
     }

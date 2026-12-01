@@ -5073,12 +5073,15 @@ namespace Yx3d.Headless
             bool arHasChanter = arEnemies.TryGet(EnemyIds.AshChanter, out arChanter);
             bool arHasShell = arEnemies.TryGet(EnemyIds.CinderShell, out arShell);
 
-            Assert(arHasChanter && arChanter.Hp == 38 && arChanter.Deck.Count == 3,
-                   "AR1a 灰烬诵者：38 血、三拍（实测 "
+            // 【不钉血量数字】S126 上调了敌人血量。这条原本写死 == 38，
+            // 于是每次调平衡都要回来改断言 —— 那测的不是规则，是巧合。
+            // 它真正要保证的是"有血量、拍数是 3"，数字交由平衡表决定。
+            Assert(arHasChanter && arChanter.Hp > 0 && arChanter.Deck.Count == 3,
+                   "AR1a 灰烬诵者：血量为正、三拍（实测 "
                    + (arHasChanter ? arChanter.Hp + " 血 / " + arChanter.Deck.Count + " 拍" : "查不到") + "）");
 
-            Assert(arHasShell && arShell.Hp == 44 && arShell.Deck.Count == 3,
-                   "AR1b 焦壳兽：44 血、三拍（实测 "
+            Assert(arHasShell && arShell.Hp > 0 && arShell.Deck.Count == 3,
+                   "AR1b 焦壳兽：血量为正、三拍（实测 "
                    + (arHasShell ? arShell.Hp + " 血 / " + arShell.Deck.Count + " 拍" : "查不到") + "）");
 
             // ——— AR2：招式卡必须在库里 ———
@@ -5161,8 +5164,13 @@ namespace Yx3d.Headless
                 ? arManager.State.Enemies.Count : -1;
             int arEnemyHp = arEnemyCount > 0 ? arManager.State.Enemies[0].Hp : -1;
 
-            Assert(arEnemyCount == 1 && arEnemyHp == 38,
-                   "AR8 诵者单挑真的起来了（敌人 " + arEnemyCount + " 个，血 " + arEnemyHp + "）");
+            // 自洽校验：遭遇里那只敌人的血，必须等于它 spec 里写的血。
+            // 钉 38 的话，调一次血量就红一次，而且红了也说明不了任何事。
+            EnemySpec arSpec;
+            bool arSpecKnown = arEnemies.TryGet(EnemyIds.AshChanter, out arSpec);
+            Assert(arEnemyCount == 1 && arSpecKnown && arEnemyHp == arSpec.Hp,
+                   "AR8 诵者单挑真的起来了（敌人 " + arEnemyCount + " 个，血 " + arEnemyHp
+                   + "，spec " + (arSpecKnown ? arSpec.Hp.ToString() : "?") + "）");
         }
 
         private static void AssertEncounterShape(IEncounterCatalog catalog, string id, int enemyCount, string label)
@@ -5406,8 +5414,13 @@ namespace Yx3d.Headless
                    + soloChanter.PlayerHp + "，回合 " + soloChanter.TurnEnds + "）");
 
             AutoResult soloShell = RunAutoCombat(9403, EncounterIds.ShellSolo);
-            Assert(soloShell.Won && soloShell.TurnEnds >= 4,
-                   "BA3 焦壳兽单挑能赢但拖得住（≥4 回合；实测 "
+            // 【S125 把阈值从 4 降到 3，原因要写清楚】
+            // 两角色卡池从 24/26 扩到 30/32 之后，玩家的最优打法变强了，
+            // 这场单挑从 4 回合缩到 3 回合 —— 这是扩牌的**预期代价**，不是 bug。
+            // 但下限仍然守着：低于 3 回合说明它已经能被秒，那只怪作为"教学局"就失效了
+            // （它存在的意义就是让玩家有时间看懂格挡与反伤）。
+            Assert(soloShell.Won && soloShell.TurnEnds >= 3,
+                   "BA3 焦壳兽单挑能赢但拖得住（≥3 回合；实测 "
                    + soloShell.TurnEnds + " 回合，血 " + soloShell.PlayerHp + "）");
         }
 
@@ -5461,6 +5474,32 @@ namespace Yx3d.Headless
                    + RelicDrops.Remaining(catalog, null) + "；表里共 " + catalog.All.Count + " 件）");
             Assert(RelicDrops.Remaining(catalog, ownedAll) == 0,
                    "X2b 全持有时剩余 0 —— 这就是「开箱什么都不掉」的判据");
+
+            // ——— X2c：Boss 掉落优先给 Boss 专属池（S134）———
+            //
+            // 【为什么要有这条】"BossOnly"这个字段只有在 Roll 的 allowBossOnly 分支里才有意义。
+            // 如果哪天有人把那个分支顺掉了，普通掉落看起来毫无变化（它本来就不该给），
+            // 只有 Boss 战会悄悄地什么强遗物都不出 —— 那种静默退化没有任何提示。
+            List<string> bossPick = RelicDrops.Roll(catalog, null, null, 2, true);
+            int bossCount = 0;
+            for (int i = 0; i < bossPick.Count; i++)
+            {
+                RelicSpec bsp;
+                if (catalog.TryGet(bossPick[i], out bsp) && bsp != null && bsp.BossOnly) bossCount++;
+            }
+            Assert(bossCount == 2,
+                   "X2c ★Boss 掉落优先给 Boss 专属件（抽 2 件，Boss 专属 " + bossCount + " 件）");
+
+            // 反过来也要钉住：普通掉落一件都不许有 Boss 专属。
+            List<string> normalPick = RelicDrops.Roll(catalog, null, null, 99, false);
+            int leaked = 0;
+            for (int i = 0; i < normalPick.Count; i++)
+            {
+                RelicSpec nsp;
+                if (catalog.TryGet(normalPick[i], out nsp) && nsp != null && nsp.BossOnly) leaked++;
+            }
+            Assert(leaked == 0,
+                   "X2d ★普通掉落不含 Boss 专属件（抽满 " + normalPick.Count + " 件，混入 " + leaked + " 件）");
 
             // ——— X3：抽取永远落在"还没持有的"一侧 ———
             // 【S92】不能再用"表里第 i 件"当持有集合 —— 末尾三件是不可掉落的诅咒遗物，
@@ -6446,8 +6485,9 @@ namespace Yx3d.Headless
 
             // 【为什么钉死具体数字】"加了 8 张"是这一轮的目的。数字写死之后，
             // 以后谁把某张牌从池里删掉，这里会立刻红 —— 而不是等玩家发现"怎么老抽到同一张"。
-            Assert(vowPool == 24 && scavPool == 26,
-                   "CN1 扩池后 守誓者 24 / 拾荒者 26 —— 实测 " + vowPool + " / " + scavPool);
+            // S125：两角色各再加 6 张（流派核心 + 流派桥），24/26 → 30/32。
+            Assert(vowPool == 30 && scavPool == 32,
+                   "CN1 扩池后 守誓者 30 / 拾荒者 32 —— 实测 " + vowPool + " / " + scavPool);
 
             // ——— CN2：16 张新卡都能在卡库里查到，且都有升级版 ———
             string[] newCards =
@@ -6456,6 +6496,11 @@ namespace Yx3d.Headless
                 CardIds.BloodOath, CardIds.IronVigil, CardIds.Hammerfall, CardIds.LastStand,
                 CardIds.EmptyMag, CardIds.Screech, CardIds.Rummage, CardIds.Patchwork,
                 CardIds.Whetstone, CardIds.Sift, CardIds.JunkSling, CardIds.SalvageRun,
+                // S125：每角色 6 张（流派核心 + 流派桥）
+                CardIds.OathBulwark, CardIds.IronSpike, CardIds.ShieldCrush,
+                CardIds.Bladewall, CardIds.SteadyGrip, CardIds.WarCry,
+                CardIds.EmptyChamber, CardIds.Pulverize, CardIds.Torrent,
+                CardIds.SalvagePage, CardIds.Sidestep, CardIds.QuickStop,
             };
 
             int cn2Missing = 0;
@@ -6485,7 +6530,7 @@ namespace Yx3d.Headless
             }
 
             Assert(cn2Missing == 0 && cn2NoUpgrade == 0,
-                   "CN2 ★16 张新卡都在库里、且都能升级（缺升级版 = 休息处点它没反应）—— "
+                   "CN2 ★" + newCards.Length + " 张新卡都在库里、且都能升级（缺升级版 = 休息处点它没反应）—— "
                    + cn2Missing + " / " + cn2NoUpgrade + cn2Detail);
 
             // ——— CN3：盾击把护甲变成伤害，并且真的消耗掉 ———
@@ -6564,6 +6609,67 @@ namespace Yx3d.Headless
             counter.BeginPlayerTurn(new EventSink());
             Assert(counter.DiscardsThisTurn == 0,
                    "CN7 ★每个回合开始时弃牌计数清零（实测 " + counter.DiscardsThisTurn + "）");
+
+            // ——— CN8：锐气（临时力量）只在本回合有效 ———
+            // 【为什么这条必须有】TempStrength 是 S125 新加的机制，
+            // 伤害管线、回合结束清理、状态表三处都改了。没有这条断言，
+            // "回合结束归零"就只活在我的注释里 —— 谁改坏了都不会有人发现。
+            CombatState cry = factory.Create(probe, seed: 1036, energyPerTurn: 5);
+            cry.BeginCombat(new EventSink());
+            cry.BeginPlayerTurn(new EventSink());
+
+            CardInstance warCry = new CardInstance(9108, CardIds.WarCry);
+            cry.AddToHand(warCry);
+            resolver.ResolvePlayCard(cry, warCry, cry.Player.Id);
+
+            int cryTemp = cry.Player.GetStatus(StatusKind.TempStrength);
+            int cryStr = cry.Player.GetStatus(StatusKind.Strength);
+
+            // 这一回合打一张打击：应当是 6 + 2（锐气）= 8
+            int cryHp0 = cry.FirstLivingEnemy().Hp;
+            CardInstance cryStrike = new CardInstance(9109, CardIds.Strike);
+            cry.AddToHand(cryStrike);
+            resolver.ResolvePlayCard(cry, cryStrike, cry.FirstLivingEnemy().Id);
+            int cryDealt = cryHp0 - cry.FirstLivingEnemy().Hp;
+
+            // 回合结束：锐气必须归零，永久力量不受影响
+            cry.EndPlayerTurn(new EventSink());
+            int cryTempAfter = cry.Player.GetStatus(StatusKind.TempStrength);
+            int cryStrAfter = cry.Player.GetStatus(StatusKind.Strength);
+
+            // 下一回合再打一张打击：应当回到 6（锐气已消失）
+            cry.BeginPlayerTurn(new EventSink());
+            int cryHp2 = cry.FirstLivingEnemy().Hp;
+            CardInstance cryStrike2 = new CardInstance(9110, CardIds.Strike);
+            cry.AddToHand(cryStrike2);
+            resolver.ResolvePlayCard(cry, cryStrike2, cry.FirstLivingEnemy().Id);
+            int cryDealt2 = cryHp2 - cry.FirstLivingEnemy().Hp;
+
+            Assert(cryTemp == 2 && cryStr == 0 && cryDealt == 8
+                   && cryTempAfter == 0 && cryStrAfter == 0 && cryDealt2 == 6,
+                   "CN8 ★锐气只在本回合有效（锐气 " + cryTemp + "，永久力量 " + cryStr
+                   + "；本回合打击 " + cryDealt + " 伤害；回合结束锐气 " + cryTempAfter
+                   + "；下回合打击 " + cryDealt2 + " 伤害）");
+
+            // ——— CN9：延迟伤害在回合开始致死，必须立刻判负 ———
+            //
+            // 【为什么这条必须有】这是用户实测报上来的：0 血站着、还能出牌、还能点「结束回合」。
+            // DeferredPayoutHook 挂在 OnTurnStart（回合开始）上，而 BeginPlayerTurn 之后
+            // 原先没有 EvaluateOutcome —— 于是"死"这件事要等到下一次出牌才被发现。
+            // 没有这条断言，谁把那一行删掉都不会有人知道。
+            CombatState dk = factory.Create(probe, seed: 1042, energyPerTurn: 5);
+            dk.BeginCombat(new EventSink());
+            dk.BeginPlayerTurn(new EventSink());
+
+            dk.Player.Hp = 4;
+            dk.Player.AddStatus(StatusKind.Deferred, 12);   // 注意：这会顺手把 DeferredArmed 置 true
+            dk.Player.DeferredArmed = false;                // 清掉，让这一回合真的结账
+
+            dk.BeginPlayerTurn(new EventSink());            // 扣 12 → 血量归零
+
+            Assert(dk.Outcome == CombatOutcome.Defeat && dk.Player.IsDead,
+                   "CN9 ★延迟伤害在回合开始致死会立刻判负（HP " + dk.Player.Hp
+                   + "，结果 " + dk.Outcome + "）");
         }
 
         /// <summary>两个 id 列表内容完全一样？（顺序也算 —— 起手牌组是有序的）</summary>

@@ -55,6 +55,14 @@ public class PlayerHudView : MonoBehaviour
     private Text _energyText;
     private Text _energyMax;
 
+    /// <summary>
+    /// 牌堆剩余（"抽 5 · 弃 3"）。
+    /// 【为什么必须有】卡牌游戏里"还剩几张能抽"直接决定这一回合要不要赌 ——
+    /// 之前这个信息只藏在「打开牌组面板」的第三层，等于玩家每回合都在盲打。
+    /// 它是回合内状态，所以挂在战斗 HUD 上，而不是金币那种整局资源旁边。
+    /// </summary>
+    private Text _pileText;
+
     public static PlayerHudView Create(Transform parent)
     {
         GameObject go = new GameObject("PlayerHud", typeof(RectTransform));
@@ -141,6 +149,13 @@ public class PlayerHudView : MonoBehaviour
                                  TextAnchor.MiddleCenter, new Color(0.28f, 0.20f, 0.05f));
         UiKit.Place(_energyMax.rectTransform, 0f, 50f, 84f, 18f);
 
+        // ——— 牌堆剩余（S127）———
+        // 贴在能量球正下方：它和能量是同一类信息（"这一回合我还能做什么"），
+        // 放在一起玩家扫一眼就够，不用去别处找。
+        _pileText = UiKit.Label("Piles", contentRt, 12, FontStyle.Normal,
+                                TextAnchor.MiddleCenter, new Color(0.72f, 0.74f, 0.80f, 0.85f));
+        UiKit.Anchor(_pileText.rectTransform, 0f, 1f, new Vector2(306f, -118f), new Vector2(96f, 18f));
+
         // ——— 状态 chip 行（S51）———
         // 放在 HUD 面板正上方：看血量的那一眼就能顺带扫到状态，不用抬头。
         //
@@ -204,6 +219,18 @@ public class PlayerHudView : MonoBehaviour
 
         _energyText.text = state.Energy.ToString();
         _energyMax.text = "/ " + state.EnergyPerTurn;
+
+        // 牌堆剩余：抽牌堆为空时标黄 —— 那是"这回合再抽就要洗牌"的信号，
+        // 玩家据此判断要不要现在就把手上的牌打完。
+        if (_pileText != null)
+        {
+            int drawCount = state.DrawPile != null ? state.DrawPile.Count : 0;
+            int discardCount = state.DiscardPile != null ? state.DiscardPile.Count : 0;
+            _pileText.text = "抽 " + drawCount + " · 弃 " + discardCount;
+            _pileText.color = drawCount == 0
+                ? new Color(0.92f, 0.78f, 0.42f, 0.95f)
+                : new Color(0.72f, 0.74f, 0.80f, 0.85f);
+        }
     }
 
     private void SetVisible(bool visible)

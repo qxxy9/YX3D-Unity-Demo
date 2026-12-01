@@ -34,6 +34,15 @@ namespace Yx3d.Logic
         /// 由 CombatState.Cleanup 统一清 —— 与 S19 之前的行为完全一致。
         /// </summary>
         EndOfRound = 1,
+
+        /// <summary>
+        /// 自己回合结束时**归零**（不是 -1）。锐气用这个。
+        ///
+        /// 【为什么不能复用 EndOfRound】-1 的语义是"慢慢褪色"，
+        /// 而临时力量要求"这一回合过完就一点不剩"。差一层就会被玩家看出：
+        /// 打 3 层锐气，下回合还剩 2 层，那它就是"慢衰减的永久力量"，不是"本回合爆发"。
+        /// </summary>
+        EndOfPlayerTurn = 2,
     }
 
     /// <summary>
@@ -119,6 +128,13 @@ namespace Yx3d.Logic
             new StatusSpec(StatusKind.Fortify, "加固",
                 "自己回合开始时获得等量护甲（层数 = 每回合护甲）；不衰减",
                 false, StatusDecay.None, FortifyHook.Instance),
+
+            // 锐气（S125）：本回合的力量。它自己不改伤害 ——
+            // 施加时同时把等量的 Strength 加上去，回合结束再按这一层账面扣回来。
+            // 这样伤害管线完全不用认识它，公式也不会漂。
+            new StatusSpec(StatusKind.TempStrength, "锐气",
+                "本回合造成的伤害 +N；自己回合结束时全部消失",
+                true, StatusDecay.EndOfPlayerTurn, null),
         };
 
         static StatusCatalog()

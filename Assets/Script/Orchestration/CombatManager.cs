@@ -378,11 +378,22 @@ namespace Yx3d.Orchestration
         public void BeginPlayerTurn()
         {
             Absorb(Run(delegate (EventSink s) { State.BeginPlayerTurn(s); }));
+
+            // 【S132 补：这才是延迟伤害真正致死的那条路径】
+            // Deferred 的结算是 DeferredPayoutHook（IStatusTurnHook），挂在**回合开始**上，
+            // 不是 Cleanup。玩家被上回合挂的延迟伤害打死就发生在这里 ——
+            // 少了这条判定，画面就是"0 血站着、还能出牌、还能点结束回合"。
+            // 补完之后，回合一开始就被打死的话，立刻走结算，不会再让人对着尸体操作。
+            EvaluateOutcome();
         }
 
         public void EndPlayerTurn()
         {
             Absorb(Run(delegate (EventSink s) { State.EndPlayerTurn(s); }));
+
+            // 【S132 补】回合结束会跑遗物钩子、清锐气，这些都可能致死（例如回合结束扣血的遗物）。
+            // 不在这里判一次，玩家会带着 0 血进敌人回合 —— 敌人还在打一个已经死了的人。
+            EvaluateOutcome();
         }
 
         public void RunEnemyTurn()
@@ -396,6 +407,10 @@ namespace Yx3d.Orchestration
         public void Cleanup()
         {
             Absorb(Run(delegate (EventSink s) { State.Cleanup(s); }));
+
+            // 【S132 补：这里原来没有判定】Cleanup 是延迟伤害（Deferred）结算的地方，
+            // 玩家完全可能被这一下打死。少了这条，就是"0 血站着、战斗还在继续"。
+            EvaluateOutcome();
         }
 
         public bool EvaluateOutcome()

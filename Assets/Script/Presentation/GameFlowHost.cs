@@ -122,6 +122,9 @@ public class GameFlowHost : MonoBehaviour
     // 由 TryResolveLayerOrigin 按层摆好；玩家在哪、朝哪都不影响地图。
     private Transform _mapOrigin;
     private EnemyPlateView _plates;
+
+    /// <summary>局内暂停菜单（S130）：继续 / 音量 / 回开始界面。</summary>
+    private PauseMenuView _pause;
     private RelicBarView _relicBar;
 
     /// <summary>遗物资产表。遗物栏读它的 `Icon`（S26 留下的那个挂点）。</summary>
@@ -547,6 +550,43 @@ public class GameFlowHost : MonoBehaviour
     ///   · 有模态压着 —— 模态本身不持久化，存的是一个"半句话"的状态
     /// 这三种都会在**它们结束之后**由别的存档点补上，所以跳过不会丢进度。
     /// </summary>
+    // ————————————————————————————————————————————————
+    //  暂停菜单（S130）
+    // ————————————————————————————————————————————————
+
+    private void OpenPause()
+    {
+        if (_pause == null) return;
+        _pause.Show();
+        Time.timeScale = 0f;
+
+        // 【为什么还要关 Player】timeScale=0 只能停"按 deltaTime 算位移"的部分，
+        // 而视角转动读的是 Input.GetAxis（不受 timeScale 影响）—— 不关 Player 的话，
+        // 菜单开着、人不动，但鼠标一动画面还在转。
+        if (_player != null) _player.enabled = false;
+    }
+
+    private void ClosePause()
+    {
+        if (_pause != null) _pause.Hide();
+        Time.timeScale = 1f;
+        if (_player != null) _player.enabled = true;
+    }
+
+    /// <summary>
+    /// 「保存并回到开始界面」。
+    ///
+    /// 【为什么战斗中不存档】`SaveNow(null, null)` 里的 null 表示"待打节点已结算"，
+    /// 那是"打赢回到走廊"时该写的东西。战斗打到一半这么写，读档就会跳过这场战斗 ——
+    /// 等于白送玩家一次免打。所以宁可不存，保留他进战斗前那一刻的档。
+    /// </summary>
+    private void OnPauseMenuRequested()
+    {
+        Time.timeScale = 1f;
+        if (_presenter == null || !_presenter.InCombat) SaveNow(null, null);
+        UnityEngine.SceneManagement.SceneManager.LoadScene("StartScene");
+    }
+
     private void SaveNow(string pendingNodeId, string encounterId)
     {
         if (_suppressSave || Flow == null || Flow.Run == null) return;
@@ -825,12 +865,14 @@ public class GameFlowHost : MonoBehaviour
     {
         string enc = encounterId;
         int relicReward = 0;
+        bool bossNode = false;
 
         if (_mapNodes != null)
         {
             for (int i = 0; i < _mapNodes.Count; i++)
             {
                 if (_mapNodes[i].Id != nodeId) continue;
+                bossNode = _mapNodes[i].Kind == MapNodeKind.Boss;
                 // 地图由种子确定，所以这里的遭遇/掉落一定和存档时是同一份；
                 // 存档里那两个字段的作用是**对账**（不一致说明地图变了）。
                 enc = _mapNodes[i].EncounterId;
@@ -919,7 +961,7 @@ public class GameFlowHost : MonoBehaviour
 
         Flow.Modes.Post(ModeRequest.EnterMode(
             GameModeId.Combat, "resume", ModePriority.MapNode,
-            new CombatEntryPayload(nodeId, enc, relicReward)));
+            new CombatEntryPayload(nodeId, enc, relicReward, bossNode)));
 
         Debug.Log("[存档] 恢复战斗：节点 " + nodeId + "（遭遇 " + enc + "，从头开始）");
     }
@@ -952,10 +994,49 @@ public class GameFlowHost : MonoBehaviour
         _wasInCombat = inCombat;
         _hadModal = hasModal;
 
-        // 回到开始界面（S68：它已经是一个独立场景，所以这件事变成一次 LoadScene）。
-        // 保留这个快捷键是因为开发期最常做的就是"从头来一局"。
+        // ——— 暂停（S130）———
+        // Esc 开/关。打开时冻结 timeScale：回合制战斗本身不动，但第一人称可以一直走，
+        // 不冻结的话"暂停"菜单开着人还在走廊里跑。
+        if (Input.GetKeyDown(KeyCode.Escape) && _pause != null)
+        {
+            // 【最上层先关】Esc 只做一件事，按优先级取第一个：
+            //   暂停菜单开着 → 关菜单
+            //   牌组开着     → 关牌组（不弹菜单）
+            //   都没有       → 打开暂停菜单
+            // 原先牌组也监听 Esc，两个 Update 抢同一次按键，顺序不确定。
+            if (_pause.Visible) ClosePause();
+            else if (_deckView != null && _deckView.IsOpen) _deckView.Close();
+            else OpenPause();
+        }
+
+#if UNITY_EDITOR
+        // ——— 调试键 F9：造一次"回合开始被延迟伤害打死"（S132）———
+        //
+        // 【为什么留这个】这条路径的 bug 是"0 血站着还能出牌"，靠正常游玩复现要
+        // 攒够残血 + 被挂延迟伤害，很费时间。按下 F9 直接把玩家打到 1 血并挂 5 层延迟伤害，
+        // 然后点「结束回合」—— 下一回合开始时就会死，正好验证结算有没有立刻触发。
+        // 只在编辑器里编译，打包产物里不存在。
+        if (Input.GetKeyDown(KeyCode.F9) && _presenter != null && _presenter.InCombat)
+        {
+            CombatManager dbg = Flow.Combat != null ? Flow.Combat.Manager : null;
+            CombatState dbgState = dbg != null ? dbg.State : null;
+            if (dbgState != null)
+            {
+                dbgState.Player.Hp = 1;
+                dbgState.Player.AddStatus(StatusKind.Deferred, 5);
+                dbgState.Player.DeferredArmed = false;   // 让下一次回合开始真的结账
+                Debug.Log("[调试] 玩家已设为 1 血 + 5 层延迟伤害。点「结束回合」，"
+                          + "下一回合开始会死 —— 应当立刻弹结算。");
+            }
+        }
+#endif
+
+        // F10 保留为开发快捷键（从头来一局），但它现在也先存档 ——
+        // 之前它直接 LoadScene，按一下当前这局就没了。
         if (Input.GetKeyDown(KeyCode.F10))
         {
+            Time.timeScale = 1f;
+            if (_presenter == null || !_presenter.InCombat) SaveNow(null, null);
             UnityEngine.SceneManagement.SceneManager.LoadScene("StartScene");
         }
     }
@@ -1657,6 +1738,13 @@ public class GameFlowHost : MonoBehaviour
 
         _plates = EnemyPlateView.Create(layer);
         _plates.Bind(Flow, _presenter, _enemies);
+
+        // ——— 暂停菜单（S130）———
+        // 【为什么建在最后】uGUI 按 sibling 顺序渲染，最后建的盖在最上面。
+        // 它自带一层全屏遮罩，建早了会被卡面/名牌盖住，导致"菜单开着还能点到牌"。
+        _pause = PauseMenuView.Create(layer);
+        _pause.ResumeRequested = ClosePause;
+        _pause.MenuRequested = OnPauseMenuRequested;
 
         // 名牌可命中之后，点它要能选中敌人（否则敌人头顶会出现一块点不动的死区）
         _plates.SetBoard(_board);
@@ -2467,6 +2555,12 @@ public class GameFlowHost : MonoBehaviour
         if (isRest)
         {
             view.SetGlow(new Color(1f, 0.72f, 0.38f), 8f, 6.5f);
+
+            // 【建出来就要按当前夜色定亮度】SetGlow 会先点亮到设计值 6.5，
+            // 而白天这条路根本不该有光。等 NightModeDirector 下一次 Apply 才灭就晚了 ——
+            // 摆节点的这一帧走廊已经被照出一圈暖色（这就是用户看到的问题）。
+            float night = _night != null ? _night.Darkness : (_nightWanted ? 1f : 0f);
+            view.ApplyGlowNight(night);
         }
 
         width = EnemyBillboardMath.WidthForHeight(EnemyArtLibrary.AspectOf(art), NodeHeightFor(spec.Kind));

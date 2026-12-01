@@ -50,7 +50,31 @@ public sealed class MusicPlayer : MonoBehaviour
     /// <summary>主菜单场景名。这里不放音乐。</summary>
     private const string MenuSceneName = "StartScene";
 
+    private const string VolumeKey = "yx3d.music.volume";
+    private const float DefaultVolume = 0.8f;
+
     private static MusicPlayer _instance;
+    private static float _volume = -1f;
+
+    /// <summary>
+    /// 音乐/氛围音量 0~1，独立于音效（S130）。
+    /// 【为什么要分开】玩家最常做的一件事就是"关掉 BGM 但保留音效" ——
+    /// 之前两者共用 SfxPlayer.Volume，只能一起关。
+    /// 底噪（AmbiencePlayer）也读这个值：它和 BGM 同属"氛围"，不是"反馈"。
+    /// </summary>
+    public static float Volume
+    {
+        get
+        {
+            if (_volume < 0f) _volume = PlayerPrefs.GetFloat(VolumeKey, DefaultVolume);
+            return _volume;
+        }
+        set
+        {
+            _volume = Mathf.Clamp01(value);
+            PlayerPrefs.SetFloat(VolumeKey, _volume);
+        }
+    }
     private static readonly Dictionary<BgmTrack, AudioClip> Cache = new Dictionary<BgmTrack, AudioClip>();
     private static readonly HashSet<BgmTrack> Warned = new HashSet<BgmTrack>();
 
@@ -171,11 +195,21 @@ public sealed class MusicPlayer : MonoBehaviour
             _pending = BgmTrack.None;
         }
 
+        // 【自愈（S128）】音源可能是在"没有有效 AudioListener"的那一瞬间被 Play 的，
+        // 那一次不会真正开始播放：clip 有、volume 有、isPlaying 却是 false。
+        // 之后即使 listener 恢复，已经卡住的音源也不会自己重播 —— 玩家只会觉得"又没声音"。
+        // loop=true 的曲子正常情况下不会停，所以这里发现停了就是上面那种情况，直接重来。
+        if (_current != BgmTrack.None && _pending == BgmTrack.None
+            && _source.clip != null && !_source.isPlaying)
+        {
+            _source.Play();
+        }
+
         _combatScale = Mathf.MoveTowards(_combatScale, _combatTarget, BlendSpeed * dt);
 
         // AudioSource.volume 会被 Unity 夹到 [0,1]，这里显式夹一次，
         // 免得将来把 BaseVolume 调得更大时出现"看不出为什么不再变大"的困惑。
-        _source.volume = Mathf.Clamp01(BaseVolume * _fade * _combatScale * SfxPlayer.Volume);
+        _source.volume = Mathf.Clamp01(BaseVolume * _fade * _combatScale * Volume);
     }
 
     private void ApplyTrack(BgmTrack track)

@@ -218,7 +218,8 @@ namespace Yx3d.Logic
         {
             int amount = baseAmount;
 
-            if (source != null) amount += source.GetStatus(StatusKind.Strength);   // StrengthHook 100
+            if (source != null) amount += source.GetStatus(StatusKind.Strength)
+                                          + source.GetStatus(StatusKind.TempStrength);   // StrengthHook 100
             if (target != null && target.GetStatus(StatusKind.Vulnerable) > 0)      // VulnerabilityHook 200
             {
                 amount = MulPercent(amount, 150);
@@ -244,7 +245,10 @@ namespace Yx3d.Logic
         public void Apply(DamageContext ctx)
         {
             if (ctx.Source == null) return;
-            ctx.Amount += ctx.Source.GetStatus(StatusKind.Strength);
+            // 锐气（S125）和力量同权：都是"攻方伤害加成"，只是它在回合结束时清零。
+            // 放在同一个 hook 里而不是新开一个 —— 顺序无关的加法，分开只会多一条注册。
+            ctx.Amount += ctx.Source.GetStatus(StatusKind.Strength)
+                          + ctx.Source.GetStatus(StatusKind.TempStrength);
         }
     }
 

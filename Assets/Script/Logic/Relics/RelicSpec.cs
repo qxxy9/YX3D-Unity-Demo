@@ -53,6 +53,18 @@ namespace Yx3d.Logic
         /// </summary>
         public readonly bool Droppable;
 
+        /// <summary>
+        /// 只在 **Boss 掉落的池子**里出现（S134）。
+        ///
+        /// 【和 Droppable 的区别】Droppable=false 是"任何随机掉落都不给，只能从某个事件买"；
+        /// BossOnly 是"普通随机掉落不给，但打完 Boss 会优先给"。
+        /// 前者是**获取方式被绑死在事件上**，后者是**节奏上的门槛**。
+        ///
+        /// 【为什么需要它】像"每回合能量 +1"这种整局放大器，如果第 1 层的宝箱就能开出来，
+        /// 那这一局基本就没有难度曲线了。让它只能在 Boss 之后出现，强度才对得起位置。
+        /// </summary>
+        public readonly bool BossOnly;
+
         /// <summary>开局修正。整局应用一次，纯函数。</summary>
         public IRunSetupModifier[] Setup;
 
@@ -81,7 +93,8 @@ namespace Yx3d.Logic
         public Func<ICombatEndHook[]> CombatEndHooks;
 
         public RelicSpec(string id, string displayName, string description,
-                         bool isIntrinsic = false, bool droppable = true, bool hostDriven = false)
+                         bool isIntrinsic = false, bool droppable = true, bool hostDriven = false,
+                         bool bossOnly = false)
         {
             if (string.IsNullOrEmpty(id)) throw new ArgumentException("遗物必须有 id", "id");
             if (id.Trim().Length != id.Length)
@@ -99,6 +112,7 @@ namespace Yx3d.Logic
             IsIntrinsic = isIntrinsic;
             Droppable = droppable;
             HostDriven = hostDriven;
+            BossOnly = bossOnly;
         }
 
         /// <summary>这件遗物在战斗侧有没有活干（没有就是纯开局型）。</summary>

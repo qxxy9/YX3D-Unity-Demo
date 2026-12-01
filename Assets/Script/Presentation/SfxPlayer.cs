@@ -34,6 +34,9 @@ public sealed class SfxPlayer : MonoBehaviour
     private static SfxPlayer _instance;
     private static float _volume = -1f;
 
+    /// <summary>我们自己补的那个听者（场景自带的不算）。切场景时靠它判断该不该让位。</summary>
+    private static AudioListener _fallback;
+
     public static SfxPlayer Instance { get { return _instance; } }
 
     /// <summary>总音量 0~1，存 PlayerPrefs。</summary>
@@ -56,49 +59,22 @@ public sealed class SfxPlayer : MonoBehaviour
     private readonly Dictionary<SfxId, float> _lastPlay = new Dictionary<SfxId, float>();
 
     // ————————————————————————————————————————————————
-    // UI 点击音：扫描式绑定
+    // 【S129 已删除：扫描式 UI 点击音绑定】
     //
-    // 【为什么不在每个按钮创建处写一行】全项目 21 处 onClick.AddListener 散在 9 个 View 里，
-    // 逐个加既容易漏，以后新增的按钮也会忘。这里每 0.35 秒扫一次场景里所有 Button，
-    // 没绑过的补上 —— 新增按钮自动生效，不需要动任何 View。
+    // 这里原本有一个每 0.35 秒扫描场景里所有 Button、给它们 `AddListener(PlayClick)` 的机制。
+    // 它和后来新增的 `UiClickSfx` 是**同一件事的两套实现**，而我没有先查重就写了第二套。
+    // 两套并存的实际后果是：一次点击响两声 ——
+    //     按下（GetMouseButtonDown）→ UiClickSfx 播一次
+    //     抬起（onClick）        → PlayClick 再播一次
+    // 实测间隔 60–130ms，音轨上就是"嗒……嗒"。
     //
-    // 【为什么不会重复】_bound 记录已绑过的实例；每轮顺手剔除已销毁的（Unity 的"假 null"）。
+    // 保留的是 UiClickSfx：按下即响（反馈更即时），且带 200ms 时间锁。
+    // `PlayClick()` 方法本身留着 —— 它是"手动播一次点击音"的入口，只是不再自动挂到按钮上。
     //
-    // 【为什么不会和出牌音打架】手牌是 CardView 自己实现的 IPointerClickHandler，不是 Button，
-    // 所以扫描不会给它挂点击音 —— 出牌只响 sfx_card_play，不会多一声"嗒"。
+    // 【教训】加"全局 UI 音效"之前，先确认播放器里没有已经做过这件事。
+    // 当时 grep `PlayClick()` 是找不到 `AddListener(PlayClick)` 的 —— 方法组写法绕过了搜索。
     // ————————————————————————————————————————————————
 
-    private const float ScanInterval = 0.35f;
-    private float _scanTimer;
-    private readonly List<Button> _bound = new List<Button>();
-
-    private void Update()
-    {
-        _scanTimer -= Time.unscaledDeltaTime;
-        if (_scanTimer > 0f) return;
-        _scanTimer = ScanInterval;
-        BindNewButtons();
-    }
-
-    private void BindNewButtons()
-    {
-        // 剔除已销毁的按钮（面板被重建/销毁时会发生）
-        for (int i = _bound.Count - 1; i >= 0; i--)
-        {
-            if (_bound[i] == null) _bound.RemoveAt(i);
-        }
-
-        Button[] all = FindObjectsOfType<Button>(true);
-        for (int i = 0; i < all.Length; i++)
-        {
-            Button b = all[i];
-            if (b == null) continue;
-            if (_bound.Contains(b)) continue;   // 按钮数量是几十，线性查找比维护哈希表更省事
-
-            b.onClick.AddListener(PlayClick);
-            _bound.Add(b);
-        }
-    }
 
     // ————————————————————————————————————————————————
     // 自动安装：任何场景进入游戏后都保证有一个播放器
@@ -108,6 +84,15 @@ public sealed class SfxPlayer : MonoBehaviour
     private static void AutoCreate()
     {
         if (_instance != null) return;
+
+#if UNITY_EDITOR
+        // 【S128 必须开这个】Unity 编辑器默认 runInBackground = false：
+        // 只要焦点离开编辑器窗口，整个游戏循环连同音频一起暂停。
+        // 表现极具误导性 —— clip 在、volume 在、isPlaying 是 true，但 time 永远停在 0，
+        // 于是"我在播啊，怎么没声音"。
+        // 调试音频、或者边看代码边试听时必须开。打包后的版本不受这行影响。
+        Application.runInBackground = true;
+#endif
 
         GameObject go = new GameObject("[SfxPlayer]");
         DontDestroyOnLoad(go);
@@ -127,23 +112,101 @@ public sealed class SfxPlayer : MonoBehaviour
         BuildPool();
     }
 
+    private void OnEnable() { UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded; }
+    private void OnDisable() { UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnSceneLoaded; }
+
+    /// <summary>新场景加载完再收敛一次听者数量 —— 补的那个是 DDOL，会跟着跨场景。</summary>
+    private static void OnSceneLoaded(UnityEngine.SceneManagement.Scene scene,
+                                      UnityEngine.SceneManagement.LoadSceneMode mode)
+    {
+        EnsureListener();
+    }
+
     private void OnDestroy()
     {
         if (_instance == this) _instance = null;
     }
 
     /// <summary>
-    /// 场景里一个 AudioListener 都没有时补一个。
-    /// 有声源没有听者 = 完全静音，而且 Unity 不会报任何错 —— 这是一类很难查的"为什么没声音"。
+    /// 保证场景里**恰好一个** AudioListener。
+    ///
+    /// 【S127 修的真 bug】原实现只在"一个都没有"时补一个，且补出来的那个是
+    /// DontDestroyOnLoad —— 于是它跨场景存活。进 SampleScene 后场景自带的相机
+    /// 又有一个，场上就变成两个，Unity 只丢一句警告：
+    ///     "There are 2 audio listeners in the scene."
+    /// 两个听者的行为是未定义的，实测表现就是声音变小甚至完全没有 ——
+    /// 这解释了"之前有声音、后来又没了"。
+    ///
+    /// 现在的规则：
+    ///   · 场景有听者 → 销毁我们补的那个；再多就把多余的禁用（永远留第一个）
+    ///   · 场景没有 → 补一个并记住它
+    /// 场景加载后会再跑一次（见 OnSceneLoaded），所以跨场景也能收敛回一个。
     /// </summary>
-    private static void EnsureListener()
+    private static AudioListener EnsureListener()
     {
-        if (FindObjectOfType<AudioListener>() != null) return;
+        // 【S128 重写】上一版按"数量"判断，结果把真正生效的那个禁掉、留了个挂在
+        // 未激活物体上的（它 enabled=true 但 activeInHierarchy=false，等于没用）。
+        // 现在按"**是否真正生效**"判断：activeInHierarchy && enabled，两个条件缺一不可。
+        AudioListener[] all = FindObjectsOfType<AudioListener>(true);
+
+        // ① 找已经生效的（不是我们自己补的）
+        AudioListener best = null;
+        for (int i = 0; i < all.Length; i++)
+        {
+            AudioListener l = all[i];
+            if (l == null || l == _fallback) continue;
+            if (!l.gameObject.activeInHierarchy || !l.enabled) continue;
+            best = l;
+            break;
+        }
+
+        if (best != null)
+        {
+            // 生效的有且只留一个：其余 active 物体上的全部禁用
+            for (int i = 0; i < all.Length; i++)
+            {
+                AudioListener l = all[i];
+                if (l == null || l == best || l == _fallback) continue;
+                if (l.gameObject.activeInHierarchy && l.enabled)
+                {
+                    l.enabled = false;
+                    Debug.LogWarning("[音效] 禁用多余的 AudioListener：" + l.gameObject.name);
+                }
+            }
+
+            // 自己补的那个让位
+            if (_fallback != null)
+            {
+                Destroy(_fallback.gameObject);
+                _fallback = null;
+            }
+            return best;
+        }
+
+        // ② 没有生效的，但场景里存在"物体激活、组件被禁用"的 → 直接启用它。
+        // 【为什么要这一步】listener 被禁用时 AudioSource.Play() 不会真正开始播放，
+        // 之后即使恢复 listener，已经"卡住"的音源也不会自己重播 —— 这就是 S128 那次
+        // "有 clip、有音量、isPlaying 却是 false" 的原因。
+        for (int i = 0; i < all.Length; i++)
+        {
+            AudioListener l = all[i];
+            if (l == null || l == _fallback) continue;
+            if (l.gameObject.activeInHierarchy && !l.enabled)
+            {
+                l.enabled = true;
+                Debug.Log("[音效] 场景里的 AudioListener 被禁用，已重新启用：" + l.gameObject.name);
+                return l;
+            }
+        }
+
+        // ③ 一个能用的都没有 → 补一个
+        if (_fallback != null) return _fallback;
 
         GameObject go = new GameObject("[AudioListener]");
         DontDestroyOnLoad(go);
-        go.AddComponent<AudioListener>();
+        _fallback = go.AddComponent<AudioListener>();
         Debug.Log("[音效] 场景里没有 AudioListener，已自动补一个（否则全部静音且不报错）");
+        return _fallback;
     }
 
     private void BuildPool()

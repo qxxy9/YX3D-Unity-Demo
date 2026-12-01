@@ -128,9 +128,17 @@ public class StatusChipsView : MonoBehaviour
 
             StatusSpec spec;
             bool known = StatusCatalog.TryGet(kind, out spec);
-            string label = (known ? spec.DisplayName : kind.ToString()) + " " + stacks;
+            string plain = (known ? spec.DisplayName : kind.ToString()) + " " + stacks;
 
-            float w = Mathf.Max(52f, 16f + label.Length * 13f);
+            // 【S127：加下划线，暗示"可以悬停"】
+            // 状态图标资源完全没做（StatusIcons/ 不存在），所以 chip 只能是纯文字。
+            // 而"力量 2 / 易伤 1"这种标签看起来就是装饰，玩家不会想到去悬停 ——
+            // 悬停提示做了却没人发现，等于没做。下划线是"这里可以点/看"的通用暗示。
+            // 只在可交互的那些上加（敌人面板里也有只读的状态条）。
+            string label = _interactive ? "<u>" + plain + "</u>" : plain;
+
+            // 宽度按纯文字算：<u></u> 是实现细节，不该影响布局
+            float w = Mathf.Max(52f, 16f + plain.Length * 13f);
             bool debuff = known && spec.IsDebuff;
 
             Color bg = debuff

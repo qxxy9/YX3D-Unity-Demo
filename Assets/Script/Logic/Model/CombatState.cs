@@ -100,7 +100,7 @@ namespace Yx3d.Logic
             Player = new CombatantState("player", null, "玩家", true, maxHp);
             StartingPlayerHp = Player.Hp;
 
-            BuildEnemies(spec.Enemies);
+            BuildEnemies(spec.Enemies, spec.EnemyHpScale);
 
             // 实例化牌组：同一张 DefId 出现多次就产生多个 Uid
             List<string> deck = deckOverride != null ? new List<string>(deckOverride) : spec.PlayerDeck;
@@ -130,7 +130,7 @@ namespace Yx3d.Logic
         /// 遭遇 [黏液怪, 孢子兽, 黏液怪] 应该得到 slime#1 / spore#1 / slime#2，
         /// 而不是 slime#1 / spore#2 / slime#3（后者会让人以为场上有 3 只黏液怪）。
         /// </summary>
-        private void BuildEnemies(List<EnemySpec> enemies)
+        private void BuildEnemies(List<EnemySpec> enemies, float hpScale)
         {
             // 先数一遍每种出现几只 —— 只为了决定"显示名要不要带序号"
             Dictionary<string, int> speciesTotal = new Dictionary<string, int>();
@@ -162,8 +162,18 @@ namespace Yx3d.Logic
                 speciesTotal.TryGetValue(e.Id, out total);
                 string display = total > 1 ? e.DisplayName + " " + ordinal : e.DisplayName;
 
+                // 【血量倍率】多敌遭遇按 EncounterSpec.EnemyHpScale 打折（S126）。
+                // 单挑/精英/boss 的倍率都是 1，所以它们的数值一个都没变 ——
+                // 只有"双敌/三敌"这种数量劣势的遭遇才动。
+                int hp = e.Hp;
+                if (hpScale != 1f && hpScale > 0f)
+                {
+                    hp = (int)System.Math.Round(e.Hp * (double)hpScale);
+                    if (hp < 1) hp = 1;
+                }
+
                 Enemies.Add(new CombatantState(
-                    CombatantState.MakeInstanceId(e.Id, ordinal), e.Id, display, false, e.Hp));
+                    CombatantState.MakeInstanceId(e.Id, ordinal), e.Id, display, false, hp));
             }
         }
 
@@ -273,6 +283,15 @@ namespace Yx3d.Logic
             // 再补 3 张补到上限 5 —— 净效果为 0，遗物写了等于没写。
             // 护甲类钩子（铁环）放在这里也正确：此刻甲刚被清空，正是"开场护甲"该加的时机。
             RunCombatHooksOnce(sink);
+
+            // 【S132】延迟伤害就挂在上面的 OnTurnStart 上 —— 它可能把玩家打死。
+            // 这里立刻判一次，否则玩家会带着 0 血拿到手牌和能量：
+            // 界面上能出牌、能点「结束回合」，等于对一个已经死了的人开放操作。
+            //
+            // 【为什么放在 Logic 层而不是只在 CombatManager 包一层】
+            // 放在这里，任何调用方（包括 headless 测试直接调 CombatState）都覆盖到；
+            // 只包在编排层的话，测试走另一条路，永远测不出这个 bug —— CN9 第一次就栽在这。
+            EvaluateOutcome(sink);
         }
 
         /// <summary>
@@ -301,6 +320,10 @@ namespace Yx3d.Logic
             // 它们是"这一轮已经结束"的追加结算，先让 TurnEnded 与弃牌把状态收干净，
             // 再让遗物往这个干净的状态上加（"回合结束叠力量"要叠到下一回合去）。
             RunTurnEndHooks(sink);
+
+            // 锐气（S125）：只在本回合有效的伤害加成，回合结束后归零。
+            // 放在遗物钩子之后 —— 回合结束结算的伤害（如果有）仍然吃得到它。
+            StatusRuntime.OnPlayerTurnEnd(this, sink, Player);
         }
 
         /// <summary>

@@ -59,14 +59,28 @@ namespace Yx3d.Logic
 
         public List<EnemySpec> Enemies;
 
+        /// <summary>
+        /// 本场敌人的血量倍率（默认 1，不影响任何现有遭遇）。
+        ///
+        /// 【为什么需要它】敌人数量是**乘法级**的难度：玩家每回合 3 点能量、清不掉两只，
+        /// 但敌方行动次数直接翻倍。实测（初始牌组 ×8 局）：单敌 8/8，双敌 1–3/8，三敌 0/8 ——
+        /// 这不是"某个敌人太强"，是"数量"。
+        ///
+        /// 而同一个 EnemySpec 既出现在单挑里也出现在双敌里，改它的血量会两头一起动。
+        /// 所以倍率必须挂在**遭遇**上，而不是敌人上：单挑保持原值，多敌时打折补偿。
+        /// </summary>
+        public float EnemyHpScale = 1f;
+
         public EncounterSpec(string id, int playerMaxHp, int handSize,
-                             List<string> playerDeck, List<EnemySpec> enemies)
+                             List<string> playerDeck, List<EnemySpec> enemies,
+                             float enemyHpScale = 1f)
         {
             Id = id;
             PlayerMaxHp = playerMaxHp;
             HandSize = handSize;
             PlayerDeck = playerDeck ?? new List<string>();
             Enemies = enemies ?? new List<EnemySpec>();
+            EnemyHpScale = enemyHpScale > 0f ? enemyHpScale : 1f;
         }
     }
 }

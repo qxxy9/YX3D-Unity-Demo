@@ -402,7 +402,7 @@ namespace Yx3d.Content
 
             PlaceElite(nodes, rng, act);
             EnsureRestSite(nodes, rng);
-            PlaceCurseEvent(nodes, rng);
+            PlaceCurseEvent(nodes, rng, seed, act);
             return nodes;
         }
 
@@ -583,7 +583,7 @@ namespace Yx3d.Content
         /// 【不许动休息处】那是全图唯一的回血点，见 PlaceShopNodes 的注释。
         /// 【中后段优先】前几排是教学，代价这么重的东西放在开局只是劝退。
         /// </summary>
-        private static void PlaceCurseEvent(List<MapNodeSpec> nodes, Rng rng)
+        private static void PlaceCurseEvent(List<MapNodeSpec> nodes, Rng rng, int seed, int act)
         {
             for (int i = 0; i < nodes.Count; i++)
             {
@@ -610,7 +610,24 @@ namespace Yx3d.Content
             List<int> pool = late.Count > 0 ? late : any;
             if (pool.Count == 0) return;    // 理论上不可能（每排至少一个事件），保底不抛
 
-            MakeEvent(nodes[pool[rng.NextInt(pool.Count)]], CurseEvents[rng.NextInt(CurseEvents.Length)]);
+            // 【S133 修：种类不能再用 rng 选】
+            // 原先两层各自 rng.NextInt(3)，互不知道对方选了哪件 ——
+            // 实测 200 局里 62 局（31%）两层撞同一件，第二层那个事件就成了
+            // "点什么都拿不了"（GrantRelic 拒绝）。
+            //
+            // 改法：种类由 (seed, act) 确定性映射，act 每加 1 就轮转一位 ——
+            //   第 1 层 idx = seed % 3
+            //   第 2 层 idx = (seed % 3 + 1) % 3   ← 必然不同
+            // 位置仍然用 rng 挑（那是每层独立的，不需要跨层协调）。
+            //
+            // 【为什么不用"记住上一层选了哪件"】Build 必须是 (seed, act) 的纯函数 ——
+            // 存档恢复、无头测试都靠"同一个种子给同一张图"。引入跨层运行状态会破坏这一点，
+            // 而且单独重建第 2 层就复现不出原图了。
+            int baseIdx = seed % CurseEvents.Length;
+            if (baseIdx < 0) baseIdx += CurseEvents.Length;
+            int pick = (baseIdx + (act - 1)) % CurseEvents.Length;
+
+            MakeEvent(nodes[pool[rng.NextInt(pool.Count)]], CurseEvents[pick]);
         }
 
         /// <summary>

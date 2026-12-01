@@ -279,6 +279,60 @@ namespace Yx3d.Content
         public const string JunkSlingPlus = "junk_sling_plus";
         public const string SalvageRun = "salvage_run";
         public const string SalvageRunPlus = "salvage_run_plus";
+
+        // ——— S125：每角色 6 张，只做"流派核心"与"流派桥"，不做通用牌 ———
+        //
+        // 【为什么不再加通用牌】24/26 张池子已经让每局覆盖率降到五六成，
+        // 真正的短板不是数量，是**流派不成型**：四个流派各只有 5~6 张，
+        // 玩家从头到尾只抽到 2~3 张相关牌，凑不出连锁。
+        // 所以这 12 张全部投在现有流派上，不开新流派 ——
+        // 开新流派会稀释牌池，想抽的那张更难出现。
+
+        // 守誓者 · 护甲流的两块地基。
+        // 现有护甲牌（铁壁/磐石/荆棘壁垒/背水/铁卫）全是"这一回合的甲"，
+        // 而 Fortify 是**每回合开始自动补甲**的永久状态 —— 这才是"越早打越赚"的核心。
+        public const string OathBulwark = "oath_bulwark";
+        public const string OathBulwarkPlus = "oath_bulwark_plus";
+        public const string IronSpike = "iron_spike";
+        public const string IronSpikePlus = "iron_spike_plus";
+
+        // 守誓者 · 第二个护甲 payoff。
+        // 盾击是 0 费、基础伤害 0 —— 只在甲很厚时值得打；
+        // 碎盾 1 费、基础伤害 5 —— 甲薄时也能当普通攻击用。两者是不同时机，不是重复。
+        public const string ShieldCrush = "shield_crush";
+        public const string ShieldCrushPlus = "shield_crush_plus";
+
+        // 守誓者 · 两座桥：攻守互换。
+        public const string Bladewall = "bladewall";
+        public const string BladewallPlus = "bladewall_plus";
+        public const string SteadyGrip = "steady_grip";
+        public const string SteadyGripPlus = "steady_grip_plus";
+
+        // 守誓者 · 力量流的过牌。力量牌（锋锐/暴怒）都是"打自己"，占节奏；
+        // 没牌的时候叠了力量也打不出去，这张是补那个洞的。
+        public const string WarCry = "war_cry";
+        public const string WarCryPlus = "war_cry_plus";
+
+        // 拾荒者 · 两个 payoff 各自的第二张。
+        // 空鸣（按缺手牌）与清空弹匣（按已弃牌数）各只有一张，抽不到就没流派；
+        // 补一张便宜的、一张贵的，让"这条轴"在一局里真的能出现两次。
+        public const string EmptyChamber = "empty_chamber";
+        public const string EmptyChamberPlus = "empty_chamber_plus";
+        public const string Pulverize = "pulverize";
+        public const string PulverizePlus = "pulverize_plus";
+
+        // 拾荒者 · 循环核心。这个角色的资源是"手牌流转速度"，
+        // 抽得不够快，弃牌 payoff 就永远攒不起来。
+        public const string Torrent = "torrent";
+        public const string TorrentPlus = "torrent_plus";
+        public const string SalvagePage = "salvage_page";
+        public const string SalvagePagePlus = "salvage_page_plus";
+
+        // 拾荒者 · 两座桥：过牌时顺手防御 / 防御时顺手回能。
+        public const string Sidestep = "sidestep";
+        public const string SidestepPlus = "sidestep_plus";
+        public const string QuickStop = "quick_stop";
+        public const string QuickStopPlus = "quick_stop_plus";
     }
 
     public static class EncounterIds
@@ -660,6 +714,9 @@ namespace Yx3d.Content
                     // S103：护甲链的零件 + 第二张群伤
                     CardIds.ShieldBash, CardIds.Bedrock, CardIds.WideSwing, CardIds.ThornWall,
                     CardIds.BloodOath, CardIds.IronVigil, CardIds.Hammerfall, CardIds.LastStand,
+                    // S125：护甲流两块地基 + 第二个 payoff + 两座桥 + 力量流过牌
+                    CardIds.OathBulwark, CardIds.IronSpike, CardIds.ShieldCrush,
+                    CardIds.Bladewall, CardIds.SteadyGrip, CardIds.WarCry,
                 },
                 "#C8A165"));
 
@@ -693,6 +750,9 @@ namespace Yx3d.Content
                     // S103：弃牌计数的 payoff + 更多能推进循环的牌
                     CardIds.EmptyMag, CardIds.Screech, CardIds.Rummage, CardIds.Patchwork,
                     CardIds.Whetstone, CardIds.Sift, CardIds.JunkSling, CardIds.SalvageRun,
+                    // S125：两个 payoff 各补一张 + 循环核心 + 两座桥
+                    CardIds.EmptyChamber, CardIds.Pulverize, CardIds.Torrent,
+                    CardIds.SalvagePage, CardIds.Sidestep, CardIds.QuickStop,
                 },
                 "#7FA8C8"));
 
@@ -2046,6 +2106,240 @@ namespace Yx3d.Content
             salvageRunPlus.PickFromHand = new HandPickSpec(2, HandPickRule.Exactly, HandPickOutcome.Discard);
             cards.Add(salvageRunPlus);
 
+            // ——— S125：每角色 6 张（流派核心 + 流派桥）———
+
+            // 【S125 数值：2 费 / 每回合 6 甲，升级 8】
+            // 前面试过两版都不对：
+            //   2 费 2 甲 —— 1 费牌本身就给 5 甲，要 5 回合才回本，等于花钱买负债；
+            //   1 费 2 甲 —— 回本快了，但总量太小，后期没有存在感。
+            // 现在这一版是把"回本速度"和"后期收益"同时拉起来：
+            // 2 费 ≈ 10 点护甲的价值，每回合 6 甲 ⇒ 不到 2 回合回本，
+            // 从第 3 回合起就是纯赚，而且 6 甲足够单独挡住一次普通攻击 ——
+            // 它才真正值"一张能力牌"这个名字。
+            CardSpec oathBulwark = new CardSpec(CardIds.OathBulwark, "誓约壁垒", 2, CardCategory.Combat,
+                CardType.Power, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.ApplyStatus, StatusKind.Fortify, 6),
+                });
+            oathBulwark.UpgradedIntoId = CardIds.OathBulwarkPlus;
+            cards.Add(oathBulwark);
+
+            cards.Add(new CardSpec(CardIds.OathBulwarkPlus, "誓约壁垒+", 2, CardCategory.Combat,
+                CardType.Power, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.ApplyStatus, StatusKind.Fortify, 8),
+                }));
+
+            // 铁刺：让"叠甲挨打"本身成为一种赢法。
+            // 荆棘壁垒是 Block+Thorns 的一次性复合牌；铁刺是纯粹的永久反伤，
+            // 打完它之后玩家叠甲的行为语义变了 —— 从"少掉血"变成"他在替自己流血"。
+            CardSpec ironSpike = new CardSpec(CardIds.IronSpike, "铁刺", 1, CardCategory.Combat,
+                CardType.Power, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.ApplyStatus, StatusKind.Thorns, 3),
+                });
+            ironSpike.UpgradedIntoId = CardIds.IronSpikePlus;
+            cards.Add(ironSpike);
+
+            cards.Add(new CardSpec(CardIds.IronSpikePlus, "铁刺+", 1, CardCategory.Combat,
+                CardType.Power, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.ApplyStatus, StatusKind.Thorns, 4),
+                }));
+
+            // 碎盾：第二个护甲 payoff。
+            // 「盾击」是 0 费、基础伤害 0，只在甲很厚时值得打；
+            // 「碎盾」1 费、基础伤害 5，甲薄时也能当普通攻击 —— 两者是不同时机，不是重复。
+            CardSpec shieldCrush = new CardSpec(CardIds.ShieldCrush, "碎盾", 1, CardCategory.Combat,
+                CardType.Attack, TargetKind.EnemySingle, new[]
+                {
+                    new EffectSpec(EffectKind.DamageFromOwnBlock, 5),
+                });
+            shieldCrush.UpgradedIntoId = CardIds.ShieldCrushPlus;
+            cards.Add(shieldCrush);
+
+            cards.Add(new CardSpec(CardIds.ShieldCrushPlus, "碎盾+", 1, CardCategory.Combat,
+                CardType.Attack, TargetKind.EnemySingle, new[]
+                {
+                    new EffectSpec(EffectKind.DamageFromOwnBlock, 8),
+                }));
+
+            // 铁壁冲击（内部 id 仍叫 bladewall）：攻守互换的桥。
+            //
+            // 【S125 修：原设计作废】原先是「刃墙」1 费 6 伤害 + 6 护甲 ——
+            // 而「铁流」是 1 费 5 + 5。同样的费用、同样的形状、只是每项 +1，
+            // 那不是"桥"，是铁流的纯升级版（设计失误，用户一眼看出来了）。
+            //
+            // 现在改成 2 费、10 护甲 + 4 伤害：和磐石（2 费 14 甲）、重锤（2 费 13 伤）
+            // 同价位，但把预算压在防守上 —— 用它的时候你是"挡大伤害顺便还手"，
+            // 而不是"想打伤害顺手拿点甲"。使用时机和铁流完全不同。
+            CardSpec bladewall = new CardSpec(CardIds.Bladewall, "铁壁冲击", 2, CardCategory.Combat,
+                CardType.Attack, TargetKind.EnemySingle, new[]
+                {
+                    new EffectSpec(EffectKind.Block, 10),
+                    new EffectSpec(EffectKind.Damage, 4),
+                });
+            bladewall.UpgradedIntoId = CardIds.BladewallPlus;
+            cards.Add(bladewall);
+
+            cards.Add(new CardSpec(CardIds.BladewallPlus, "铁壁冲击+", 2, CardCategory.Combat,
+                CardType.Attack, TargetKind.EnemySingle, new[]
+                {
+                    new EffectSpec(EffectKind.Block, 12),
+                    new EffectSpec(EffectKind.Damage, 6),
+                }));
+
+            // 沉势：守 → 力的桥。叠甲的同时把力量垫起来，
+            // 让"先苟几回合"和"后面越打越重"接上，而不是两个割裂的打法。
+            //
+            // 【S125 修：同战吼，力量改成锐气】1 费给"护甲 6 + 永久力量 2"，
+            // 对照强韧（1 费只给 2 点永久力量），等于白送 6 点甲。
+            // 改成临时力量之后，它是"这一回合既挡住又能打重"的双修牌，不亏也不超。
+            CardSpec steadyGrip = new CardSpec(CardIds.SteadyGrip, "沉势", 1, CardCategory.Combat,
+                CardType.Skill, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.Block, 6),
+                    new EffectSpec(EffectKind.ApplyStatus, StatusKind.TempStrength, 2),
+                });
+            steadyGrip.UpgradedIntoId = CardIds.SteadyGripPlus;
+            cards.Add(steadyGrip);
+
+            cards.Add(new CardSpec(CardIds.SteadyGripPlus, "沉势+", 1, CardCategory.Combat,
+                CardType.Skill, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.Block, 8),
+                    new EffectSpec(EffectKind.ApplyStatus, StatusKind.TempStrength, 3),
+                }));
+
+            // 战吼：力量流的过牌。
+            // 锋锐/暴怒都是"打自己"，占掉一个回合的出牌位；没有牌的时候叠了力量也打不出去。
+            // 这张把"叠力量"和"补手牌"合成一个动作。
+            //
+            // 【S125 修：永久力量 → 锐气（本回合力量）】原先 1 费给"永久力量 +2 再送两张牌"，
+            // 而锋锐 1 费只给 2 点永久力量 —— 等于白送两张牌，是明显的超模。
+            // 改成一次性之后，同样的数值读作"这一回合的爆发"：
+            // 配合多段攻击很强，但过了这回合就没了，强度回到正常区间。
+            CardSpec warCry = new CardSpec(CardIds.WarCry, "战吼", 1, CardCategory.Combat,
+                CardType.Skill, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.ApplyStatus, StatusKind.TempStrength, 2),
+                    new EffectSpec(EffectKind.Draw, 2),
+                });
+            warCry.UpgradedIntoId = CardIds.WarCryPlus;
+            cards.Add(warCry);
+
+            cards.Add(new CardSpec(CardIds.WarCryPlus, "战吼+", 1, CardCategory.Combat,
+                CardType.Skill, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.ApplyStatus, StatusKind.TempStrength, 3),
+                    new EffectSpec(EffectKind.Draw, 2),
+                }));
+
+            // 空仓：空手牌 payoff 的第二张。
+            // 空鸣是 1 费基础 6；空仓是 0 费基础 3 —— 便宜、能连打，
+            // 配合"把手牌一次打空"的回合，它可以在同一个回合出现两三次。
+            CardSpec emptyChamber = new CardSpec(CardIds.EmptyChamber, "空仓", 0, CardCategory.Combat,
+                CardType.Attack, TargetKind.EnemySingle, new[]
+                {
+                    new EffectSpec(EffectKind.DamageFromMissingHand, 3),
+                });
+            emptyChamber.UpgradedIntoId = CardIds.EmptyChamberPlus;
+            cards.Add(emptyChamber);
+
+            cards.Add(new CardSpec(CardIds.EmptyChamberPlus, "空仓+", 0, CardCategory.Combat,
+                CardType.Attack, TargetKind.EnemySingle, new[]
+                {
+                    new EffectSpec(EffectKind.DamageFromMissingHand, 5),
+                }));
+
+            // 粉碎：弃牌 payoff 的第二张，贵的那个。
+            // 清空弹匣是 1 费基础 5，适合本回合只弃了两三张的时候；
+            // 粉碎是 2 费基础 8，弃了五六张之后它才是同费段里最重的攻击。
+            CardSpec pulverize = new CardSpec(CardIds.Pulverize, "粉碎", 2, CardCategory.Combat,
+                CardType.Attack, TargetKind.EnemySingle, new[]
+                {
+                    new EffectSpec(EffectKind.DamageFromDiscards, 8),
+                });
+            pulverize.UpgradedIntoId = CardIds.PulverizePlus;
+            cards.Add(pulverize);
+
+            cards.Add(new CardSpec(CardIds.PulverizePlus, "粉碎+", 2, CardCategory.Combat,
+                CardType.Attack, TargetKind.EnemySingle, new[]
+                {
+                    new EffectSpec(EffectKind.DamageFromDiscards, 12),
+                }));
+
+            // 倾泻：循环核心。这个角色的资源是"手牌流转速度" ——
+            // 抽得不够快，弃牌 payoff 永远攒不起来，空手牌 payoff 也打不出第二张。
+            // 2 费抽 5 是"用一整个回合换半副牌"，专门给需要连打的那一回合用。
+            CardSpec torrent = new CardSpec(CardIds.Torrent, "倾泻", 2, CardCategory.Combat,
+                CardType.Skill, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.Draw, 5),
+                });
+            torrent.UpgradedIntoId = CardIds.TorrentPlus;
+            cards.Add(torrent);
+
+            cards.Add(new CardSpec(CardIds.TorrentPlus, "倾泻+", 2, CardCategory.Combat,
+                CardType.Skill, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.Draw, 6),
+                }));
+
+            // 拾遗：续航核心。把弃牌堆洗回来再抽 ——
+            // 弃牌流的资源都在弃牌堆里，不洗回去，第二条循环就起不来。
+            CardSpec salvagePage = new CardSpec(CardIds.SalvagePage, "拾遗", 1, CardCategory.Combat,
+                CardType.Skill, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.ShuffleDiscardIntoDraw, 1),
+                    new EffectSpec(EffectKind.Draw, 2),
+                });
+            salvagePage.UpgradedIntoId = CardIds.SalvagePagePlus;
+            cards.Add(salvagePage);
+
+            cards.Add(new CardSpec(CardIds.SalvagePagePlus, "拾遗+", 1, CardCategory.Combat,
+                CardType.Skill, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.ShuffleDiscardIntoDraw, 1),
+                    new EffectSpec(EffectKind.Draw, 3),
+                }));
+
+            // 侧身：过牌的桥。0 费抽 1 顺带 5 甲 ——
+            // 它让"我需要过牌"和"我需要活过这回合"不再是二选一。
+            CardSpec sidestep = new CardSpec(CardIds.Sidestep, "侧身", 0, CardCategory.Combat,
+                CardType.Skill, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.Block, 5),
+                    new EffectSpec(EffectKind.Draw, 1),
+                });
+            sidestep.UpgradedIntoId = CardIds.SidestepPlus;
+            cards.Add(sidestep);
+
+            cards.Add(new CardSpec(CardIds.SidestepPlus, "侧身+", 0, CardCategory.Combat,
+                CardType.Skill, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.Block, 7),
+                    new EffectSpec(EffectKind.Draw, 1),
+                }));
+
+            // 急停：防御换能量的桥。这个角色最怕"想连打但没能量"，
+            // 一张 1 费回 1 能的防御牌，等于让防御那回合不亏节奏。
+            CardSpec quickStop = new CardSpec(CardIds.QuickStop, "急停", 1, CardCategory.Combat,
+                CardType.Skill, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.Block, 8),
+                    new EffectSpec(EffectKind.GainEnergy, 1),
+                });
+            quickStop.UpgradedIntoId = CardIds.QuickStopPlus;
+            cards.Add(quickStop);
+
+            cards.Add(new CardSpec(CardIds.QuickStopPlus, "急停+", 1, CardCategory.Combat,
+                CardType.Skill, TargetKind.Self, new[]
+                {
+                    new EffectSpec(EffectKind.Block, 10),
+                    new EffectSpec(EffectKind.GainEnergy, 1),
+                }));
+
             return new InMemoryCardLibrary(cards);
         }
 
@@ -2074,12 +2368,12 @@ namespace Yx3d.Content
             DictionaryEnemyCatalog catalog = new DictionaryEnemyCatalog();
 
             // 黏液怪：皮厚、打得重 —— 单挑时像个"小 boss"。
-            catalog.Add(new EnemySpec(EnemyIds.Slime, "黏液怪", 32,
+            catalog.Add(new EnemySpec(EnemyIds.Slime, "黏液怪", 58,
                 new List<string> { CardIds.SlimeAttack, CardIds.SlimeHeavy }));
 
             // 孢子兽：血少、打得轻，但会挂虚弱 —— 和黏液怪组成"一肉一扰"。
             // 它让双敌遭遇不是"同一个敌人打两遍"，而是真的要分先后、要取舍。
-            catalog.Add(new EnemySpec(EnemyIds.Spore, "孢子兽", 20,
+            catalog.Add(new EnemySpec(EnemyIds.Spore, "孢子兽", 36,
                 new List<string> { CardIds.SporeTouch, CardIds.SporeCloud }));
 
             // ——— S29：三种新敌人 ———
@@ -2089,22 +2383,22 @@ namespace Yx3d.Content
             // 不需要动 CombatState、不需要动 CardResolver、不需要动意图预告。
 
             // 裂爪爬虫：血最少、动得最勤。两段 3 点 —— 薄甲会被它咬穿。
-            catalog.Add(new EnemySpec(EnemyIds.Crawler, "裂爪爬虫", 24,
+            catalog.Add(new EnemySpec(EnemyIds.Crawler, "裂爪爬虫", 55,
                 new List<string> { CardIds.CrawlerRake, CardIds.CrawlerBite }));
 
             // 蚀骨祭司：不打人，只把玩家的防御和输出一起调低。双敌里"该先杀谁"的那道题。
-            catalog.Add(new EnemySpec(EnemyIds.Priest, "蚀骨祭司", 26,
+            catalog.Add(new EnemySpec(EnemyIds.Priest, "蚀骨祭司", 47,
                 new List<string> { CardIds.PriestCurse, CardIds.PriestDrain, CardIds.PriestWail }));
 
             // ——— S32：两种"有节奏"的敌人 ———
             //
             // 行动顺序 = 牌组顺序（Turn % Count 轮转），所以"节奏"就是数组顺序。
             // 腐蚀蛛：喷吐(削你) → 重砸(压你) —— 两拍一循环，没有空过回合。
-            catalog.Add(new EnemySpec(EnemyIds.Corroder, "腐蚀蛛", 28,
+            catalog.Add(new EnemySpec(EnemyIds.Corroder, "腐蚀蛛", 50,
                 new List<string> { "corroder_spit", "corroder_slam" }));
 
             // 鼓胀囊：鼓胀(自增力量) → 啃咬 → 溃烂爆裂(16+力量) —— 三拍，第三拍是"考试"。
-            catalog.Add(new EnemySpec(EnemyIds.Bloater, "鼓胀囊", 26,
+            catalog.Add(new EnemySpec(EnemyIds.Bloater, "鼓胀囊", 47,
                 new List<string> { "bloater_swell", "bloater_bite", "bloater_burst" }));
 
             // ——— S33：三种新敌人 ———
@@ -2114,20 +2408,20 @@ namespace Yx3d.Content
             // 二阶段（S41）：血量降到一半后不再蜷缩，**只撞**。
             // 这是用户举的例子，也是第一个用上"条件行动"的敌人 ——
             // 前半场它靠荆棘逼你少打，后半场它不再护刺、改成纯粹的输出压力。
-            catalog.Add(new EnemySpec(EnemyIds.Thornback, "荆棘守卫", 34,
+            catalog.Add(new EnemySpec(EnemyIds.Thornback, "荆棘守卫", 61,
                 new List<string> { "thornback_curl", "thornback_ram" },
                 50, new List<string> { "thornback_ram" }));
 
             // 壁垒：奇数拍叠 8 甲，偶数拍砸 max(甲/2, 9)。
             // 血 30：它逼玩家在"打掉甲"和"抢血"之间做选择。
-            catalog.Add(new EnemySpec(EnemyIds.Bulwark, "壁垒", 38,
+            catalog.Add(new EnemySpec(EnemyIds.Bulwark, "壁垒", 68,
                 new List<string> { "bulwark_plate", "bulwark_crush" }));
 
             // 双 debuff 群怪：各自"挂一次、打一次"，交替。
-            catalog.Add(new EnemySpec(EnemyIds.Whisperer, "低语者", 18,
+            catalog.Add(new EnemySpec(EnemyIds.Whisperer, "低语者", 26,
                 new List<string> { "whisperer_hush", "whisperer_lash" }));
 
-            catalog.Add(new EnemySpec(EnemyIds.Hexer, "刻咒者", 18,
+            catalog.Add(new EnemySpec(EnemyIds.Hexer, "刻咒者", 26,
                 new List<string> { "hexer_mark", "hexer_strike" }));
 
             // ——— S61：两种精英 ———
@@ -2197,7 +2491,7 @@ namespace Yx3d.Content
             // 结果是**意图预告说谎**（铭牌写 22，实际掉 29）—— 断言 AA8 就是钉这个的。
             // 改成叠甲起手后，易伤那拍永远紧跟在自己的伤害上，且当回合结束就衰减，
             // 不会跨到同伴的攻击上。
-            catalog.Add(new EnemySpec(EnemyIds.EmberAcolyte, "灰烬侍从", 36,
+            catalog.Add(new EnemySpec(EnemyIds.EmberAcolyte, "灰烬侍从", 58,
                 new List<string>
                 {
                     CardIds.AcolyteKindle,
@@ -2207,7 +2501,7 @@ namespace Yx3d.Content
 
             // 熔渣巨口（S85）：40 血，三拍里两拍纯伤害（15 / 7×2）。
             // 和侍从放在一起时，"先打谁"才真正成立：侍从留着，巨口那下会被易伤放大。
-            catalog.Add(new EnemySpec(EnemyIds.SlagMaw, "熔渣巨口", 40,
+            catalog.Add(new EnemySpec(EnemyIds.SlagMaw, "熔渣巨口", 64,
                 new List<string>
                 {
                     CardIds.MawSwallow,
@@ -2216,7 +2510,7 @@ namespace Yx3d.Content
                 }));
 
             // 熔核爬行者（S87）：28 血、两拍。血薄是它的代价，节奏快是它的威胁。
-            catalog.Add(new EnemySpec(EnemyIds.MoltenCrawler, "熔核爬行者", 28,
+            catalog.Add(new EnemySpec(EnemyIds.MoltenCrawler, "熔核爬行者", 45,
                 new List<string>
                 {
                     CardIds.MoltenGnaw,
@@ -2225,7 +2519,7 @@ namespace Yx3d.Content
 
             // 灰烬司炉（S87）：44 血、三拍，第 1 拍涨力量。
             // 它逼玩家算"还要几回合"—— 拖下去每回合都在变贵。
-            catalog.Add(new EnemySpec(EnemyIds.AshStoker, "灰烬司炉", 44,
+            catalog.Add(new EnemySpec(EnemyIds.AshStoker, "灰烬司炉", 70,
                 new List<string>
                 {
                     CardIds.StokerBellows,
@@ -2236,7 +2530,7 @@ namespace Yx3d.Content
             // 灰烬诵者（S114）：38 血。**第 2 层唯一会削你的怪** ——
             // 另外四只都只是"它打你"，它是"让你打不疼"，于是队伍里的优先级第一次有第二种答案。
             // 和巨口同场时尤其明显：不打掉它，巨口那 15 点会变成你根本追不上的消耗战。
-            catalog.Add(new EnemySpec(EnemyIds.AshChanter, "灰烬诵者", 38,
+            catalog.Add(new EnemySpec(EnemyIds.AshChanter, "灰烬诵者", 61,
                 new List<string>
                 {
                     CardIds.ChanterWhisper,
@@ -2248,7 +2542,7 @@ namespace Yx3d.Content
             // 叠甲 12 + 自挂荆棘 2，多段小攻击打上去是负收益。
             // 【为什么血比司炉（44）还多】它的伤害是全场最低的（10 点），
             // 血量就是它唯一的威胁形式 —— 拿它换时间，逼你把这回合的牌用在别处。
-            catalog.Add(new EnemySpec(EnemyIds.CinderShell, "焦壳兽", 44,
+            catalog.Add(new EnemySpec(EnemyIds.CinderShell, "焦壳兽", 70,
                 new List<string>
                 {
                     CardIds.ShellCurl,
@@ -2312,20 +2606,20 @@ namespace Yx3d.Content
                 enemies.Resolve(new[] { EnemyIds.Slime })));
 
             catalog.Add(new EncounterSpec(EncounterIds.Pack, PlayerMaxHp, HandSize, BuildPlayerDeck(),
-                enemies.Resolve(new[] { EnemyIds.Slime, EnemyIds.Spore })));
+                enemies.Resolve(new[] { EnemyIds.Slime, EnemyIds.Spore }), 0.85f));
 
             // 同种双敌（S13）：两串**相同**的敌人 id。
             // 这一行本身就是那个修复的验收条件 —— 撞号的实现会让这两只共用 id，
             // 于是第二只死了不发事件、单体牌点到它却打第一只、AOE 少一条伤害事件。
             catalog.Add(new EncounterSpec(EncounterIds.SlimePair, PlayerMaxHp, HandSize, BuildPlayerDeck(),
-                enemies.Resolve(new[] { EnemyIds.Slime, EnemyIds.Slime })));
+                enemies.Resolve(new[] { EnemyIds.Slime, EnemyIds.Slime }), 0.85f));
 
             // ——— S29 ———
             catalog.Add(new EncounterSpec(EncounterIds.Crawler, PlayerMaxHp, HandSize, BuildPlayerDeck(),
                 enemies.Resolve(new[] { EnemyIds.Crawler })));
 
             catalog.Add(new EncounterSpec(EncounterIds.CrawlerPair, PlayerMaxHp, HandSize, BuildPlayerDeck(),
-                enemies.Resolve(new[] { EnemyIds.Crawler, EnemyIds.Crawler })));
+                enemies.Resolve(new[] { EnemyIds.Crawler, EnemyIds.Crawler }), 0.85f));
 
             // 【顺序有意义：既是排面顺序，也是敌人行动顺序】原始设计是"祭司在前"——
             // 它先挂易伤、黏液怪随后那一下被放大，本意是让"先杀祭司"有即时收益。
@@ -2340,7 +2634,7 @@ namespace Yx3d.Content
             // 放大类减益必须排在它要放大的攻击**之后**。
             // 收益没有消失，只是挪到了下一回合：第 2 回合的铭牌会把被放大的数字算给你看。
             catalog.Add(new EncounterSpec(EncounterIds.PriestPack, PlayerMaxHp, HandSize, BuildPlayerDeck(),
-                enemies.Resolve(new[] { EnemyIds.Slime, EnemyIds.Priest })));
+                enemies.Resolve(new[] { EnemyIds.Slime, EnemyIds.Priest }), 0.85f));
 
             catalog.Add(new EncounterSpec(EncounterIds.BossWarden, PlayerMaxHp, HandSize, BuildPlayerDeck(),
                 enemies.Resolve(new[] { EnemyIds.Warden })));
@@ -2368,19 +2662,19 @@ namespace Yx3d.Content
                 enemies.Resolve(new[] { EnemyIds.EmberAcolyte })));
 
             catalog.Add(new EncounterSpec(EncounterIds.AcolytePair, PlayerMaxHp, HandSize, BuildPlayerDeck(),
-                enemies.Resolve(new[] { EnemyIds.EmberAcolyte, EnemyIds.SlagMaw })));
+                enemies.Resolve(new[] { EnemyIds.EmberAcolyte, EnemyIds.SlagMaw }), 0.55f));
 
             catalog.Add(new EncounterSpec(EncounterIds.MawPair, PlayerMaxHp, HandSize, BuildPlayerDeck(),
-                enemies.Resolve(new[] { EnemyIds.SlagMaw, EnemyIds.SlagMaw })));
+                enemies.Resolve(new[] { EnemyIds.SlagMaw, EnemyIds.SlagMaw }), 0.55f));
 
             catalog.Add(new EncounterSpec(EncounterIds.CrawlerPack, PlayerMaxHp, HandSize, BuildPlayerDeck(),
-                enemies.Resolve(new[] { EnemyIds.MoltenCrawler, EnemyIds.MoltenCrawler })));
+                enemies.Resolve(new[] { EnemyIds.MoltenCrawler, EnemyIds.MoltenCrawler }), 0.55f));
 
             catalog.Add(new EncounterSpec(EncounterIds.Stoker, PlayerMaxHp, HandSize, BuildPlayerDeck(),
                 enemies.Resolve(new[] { EnemyIds.AshStoker })));
 
             catalog.Add(new EncounterSpec(EncounterIds.StokerPack, PlayerMaxHp, HandSize, BuildPlayerDeck(),
-                enemies.Resolve(new[] { EnemyIds.AshStoker, EnemyIds.MoltenCrawler })));
+                enemies.Resolve(new[] { EnemyIds.AshStoker, EnemyIds.MoltenCrawler }), 0.55f));
 
             // ——— S114：诵者与焦壳兽的四场 ———
             //
@@ -2390,7 +2684,7 @@ namespace Yx3d.Content
                 enemies.Resolve(new[] { EnemyIds.AshChanter })));
 
             catalog.Add(new EncounterSpec(EncounterIds.ChanterMaw, PlayerMaxHp, HandSize, BuildPlayerDeck(),
-                enemies.Resolve(new[] { EnemyIds.AshChanter, EnemyIds.SlagMaw })));
+                enemies.Resolve(new[] { EnemyIds.AshChanter, EnemyIds.SlagMaw }), 0.55f));
 
             catalog.Add(new EncounterSpec(EncounterIds.ShellSolo, PlayerMaxHp, HandSize, BuildPlayerDeck(),
                 enemies.Resolve(new[] { EnemyIds.CinderShell })));
@@ -2398,13 +2692,13 @@ namespace Yx3d.Content
             // 一面墙 + 一个削弱者。诵者在前：它首拍是「低语」（只给虚弱、不打人），
             // 不会改掉焦壳兽这一拍的伤害预告。
             catalog.Add(new EncounterSpec(EncounterIds.ShellChanter, PlayerMaxHp, HandSize, BuildPlayerDeck(),
-                enemies.Resolve(new[] { EnemyIds.AshChanter, EnemyIds.CinderShell })));
+                enemies.Resolve(new[] { EnemyIds.AshChanter, EnemyIds.CinderShell }), 0.55f));
 
             // 第二层的精英：三敌同场，唯一一场"要看三块血条"的战斗。
             // 顺序（侍从 → 巨口 → 爬行者）也是它们的出手顺序：侍从先上易伤，
             // 所以第 1 拍必须先叠甲（见 EmberAcolyte 的注释），否则巨口那下会被放大。
             catalog.Add(new EncounterSpec(EncounterIds.EliteAshTrio, PlayerMaxHp, HandSize, BuildPlayerDeck(),
-                enemies.Resolve(new[] { EnemyIds.EmberAcolyte, EnemyIds.SlagMaw, EnemyIds.MoltenCrawler })));
+                enemies.Resolve(new[] { EnemyIds.EmberAcolyte, EnemyIds.SlagMaw, EnemyIds.MoltenCrawler }), 0.35f));
 
             // ——— S61：精英遭遇 ———
             //
@@ -3198,7 +3492,7 @@ namespace Yx3d.Content
                 Stat(StatKind.MaxHp, 12)));
 
             // ② 开局型 · 加区（能量是最容易被感知的一件）
-            list.Add(Relic(RelicIds.BrassLantern, "铜灯笼", "每回合能量 +1",
+            list.Add(BossRelic(RelicIds.BrassLantern, "铜灯笼", "每回合能量 +1",
                 Stat(StatKind.EnergyPerTurn, 1)));
 
             // ③ 开局型 · 手牌上限（S24 前这做不到：Run.HandSize 是个没人读的死字段）
@@ -3214,7 +3508,7 @@ namespace Yx3d.Content
                 Hook(RelicHookKind.CombatStartThorns, 3)));
 
             // ⑥ 伤害型 · PreBlock 150（力量之后、易伤之前）—— Order 的示范件
-            list.Add(Relic(RelicIds.HuntersMark, "猎人之印", "你造成的伤害 +25%",
+            list.Add(BossRelic(RelicIds.HuntersMark, "猎人之印", "你造成的伤害 +25%",
                 Hook(RelicHookKind.PlayerDamageBonus, 25)));
 
             // ⑦ 战斗型 · 开场手牌优势（S49）
@@ -3260,7 +3554,7 @@ namespace Yx3d.Content
                 new RelicStatDef { Kind = StatKind.MaxHp, Mode = RelicStatMode.Percent, Value = 110 }));
 
             // ⑬ 组合：伤害乘区 + 开场手牌。前者管"打得疼不疼"，后者管"第一回合有没有事做"。
-            list.Add(Relic(RelicIds.GravelPouch, "碎石袋", "你造成的伤害 +15%；战斗开始时抽 1 张牌",
+            list.Add(BossRelic(RelicIds.GravelPouch, "碎石袋", "你造成的伤害 +15%；战斗开始时抽 1 张牌",
                 Hook(RelicHookKind.PlayerDamageBonus, 15), Hook(RelicHookKind.CombatStartDraw, 1)));
 
             // ⑭ 组合：开场护甲 + 开场手牌 —— "第一回合不用先防守"的那一类开局。
@@ -3317,6 +3611,21 @@ namespace Yx3d.Content
         /// 会让现有 14 处调用全部读起来像"第四个参数是个部件"。一个专用入口更清楚，
         /// 而且它把"Droppable = false"这句话只写一遍。
         /// </summary>
+        /// <summary>
+        /// 一件 **Boss 专属**遗物（S134）：普通随机掉落不给，只有打完 Boss 才会从 Boss 池里抽。
+        ///
+        /// 【标准是什么】"整局的乘法级放大器" —— 越早拿越强，而且没有对应代价。
+        /// 现在三件：铜灯笼（每回合能量 +1）、猎人之印（伤害 +25%）、碎石袋（伤害 +15% + 抽 1）。
+        /// 第 1 层的宝箱就能开出这些的话，后面所有难度设计都不作数了。
+        /// </summary>
+        private static RelicDefinition BossRelic(string id, string displayName, string description,
+                                                 params IRelicPart[] parts)
+        {
+            RelicDefinition def = Relic(id, displayName, description, parts);
+            def.BossOnly = true;
+            return def;
+        }
+
         private static RelicDefinition CursedRelic(string id, string displayName, string description,
                                                    params IRelicPart[] parts)
         {

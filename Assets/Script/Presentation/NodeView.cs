@@ -145,6 +145,16 @@ public class NodeView : MonoBehaviour
     /// <summary>火堆的长明光。只有休息处节点会有，其余为 null。</summary>
     private Light _glow;
 
+    /// <summary>
+    /// 这盏光"设计上"该有的强度。
+    /// 【为什么要单独记】实际 intensity 会随黑夜进度在 0 和它之间插值，
+    /// 直接读 Light.intensity 拿到的可能是 0，再拿它当基准就永远点不亮了。
+    /// </summary>
+    public float GlowDesignIntensity { get; private set; }
+
+    /// <summary>有没有火堆光（只有休息处节点有）。</summary>
+    public bool HasGlow { get { return _glow != null; } }
+
     /// <summary>正在播"被消耗"的消失动作。</summary>
     public bool IsConsuming { get { return _consuming; } }
 
@@ -533,7 +543,21 @@ public class NodeView : MonoBehaviour
 
         _glow.color = color;
         _glow.range = range;
+        GlowDesignIntensity = intensity;
         _glow.intensity = intensity;
+    }
+
+    /// <summary>
+    /// 按夜色进度点亮这盏火堆光（0 = 白天完全熄灭，1 = 夜里满亮）。
+    ///
+    /// 【为什么白天要熄灭，而不是"留着但压暗"】这盏光的力气本来就大（8 m 范围、6.5 强度），
+    /// 因为它是给漆黑走廊当路标用的。白天留着它，走廊地面会被照出一圈暖色 ——
+    /// 和"这堆火只在夜里才该是唯一光源"的设定直接冲突（用户就是这么发现的）。
+    /// </summary>
+    public void ApplyGlowNight(float t)
+    {
+        if (_glow == null) return;
+        _glow.intensity = Mathf.Lerp(0f, GlowDesignIntensity, Mathf.Clamp01(t));
     }
 
     /// <summary>

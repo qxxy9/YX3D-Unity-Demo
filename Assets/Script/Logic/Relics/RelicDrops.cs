@@ -27,11 +27,14 @@ namespace Yx3d.Logic
         ///
         /// 两条排除：角色特性（不该被抽到）、已持有（重复拾取会变成"打开了但什么都没发生"）。
         /// </summary>
-        public static bool IsCandidate(RelicSpec spec, IList<string> owned)
+        public static bool IsCandidate(RelicSpec spec, IList<string> owned, bool allowBossOnly = false)
         {
             if (spec == null) return false;
             if (spec.IsIntrinsic) return false;
             if (!spec.Droppable) return false;     // S92：诅咒遗物只从事件里买
+            // S134：Boss 专属遗物不进普通随机池 —— 它们的强度是"整局放大器"级别，
+            // 第 1 层宝箱就开出来等于把难度曲线抹平。
+            if (spec.BossOnly && !allowBossOnly) return false;
             if (owned == null) return true;
 
             for (int i = 0; i < owned.Count; i++)
@@ -61,27 +64,49 @@ namespace Yx3d.Logic
         ///
         /// <paramref name="rng"/> 为 null 时按表序取（调试用）；正常路径永远传局内种子化随机源。
         /// </summary>
-        public static List<string> Roll(IRelicCatalog catalog, IList<string> owned, Rng rng, int count)
+        public static List<string> Roll(IRelicCatalog catalog, IList<string> owned, Rng rng, int count,
+                                        bool allowBossOnly = false)
         {
             List<string> picked = new List<string>();
             if (catalog == null || count <= 0) return picked;
 
+            // 【Boss 掉落优先给 Boss 池】不是"允许抽到 Boss 件"，而是"先抽它，抽完才轮到普通件"。
+            // 否则 Boss 战和普通宝箱的期望完全一样，那个门槛就白设了。
+            List<string> bossPool = new List<string>();
+            List<string> normalPool = new List<string>();
+
             IReadOnlyList<RelicSpec> all = catalog.All;
             for (int i = 0; i < all.Count; i++)
             {
-                if (IsCandidate(all[i], owned)) picked.Add(all[i].Id);
+                if (!IsCandidate(all[i], owned, allowBossOnly)) continue;
+                if (all[i].BossOnly) bossPool.Add(all[i].Id);
+                else normalPool.Add(all[i].Id);
             }
 
-            if (rng != null) rng.Shuffle(picked);
+            if (rng != null)
+            {
+                rng.Shuffle(bossPool);
+                rng.Shuffle(normalPool);
+            }
 
-            if (count < picked.Count) picked.RemoveRange(count, picked.Count - count);
+            int takeBoss = System.Math.Min(count, bossPool.Count);
+            for (int i = 0; i < takeBoss; i++) picked.Add(bossPool[i]);
+
+            int remain = count - picked.Count;
+            if (remain > 0)
+            {
+                int takeNormal = System.Math.Min(remain, normalPool.Count);
+                for (int i = 0; i < takeNormal; i++) picked.Add(normalPool[i]);
+            }
+
             return picked;
         }
 
         /// <summary>抽一件。没有候选时返回 null（调用方据此发"没掉出东西"的事件）。</summary>
-        public static string Pick(IRelicCatalog catalog, IList<string> owned, Rng rng)
+        public static string Pick(IRelicCatalog catalog, IList<string> owned, Rng rng,
+                                  bool allowBossOnly = false)
         {
-            List<string> one = Roll(catalog, owned, rng, 1);
+            List<string> one = Roll(catalog, owned, rng, 1, allowBossOnly);
             return one.Count > 0 ? one[0] : null;
         }
 
@@ -97,7 +122,7 @@ namespace Yx3d.Logic
         /// 【池子空了要显式发事件】同 UpgradeDeclinedEvent 的理由：
         /// 静默会让玩家以为卡了，也让回归断言无从下手。
         /// </summary>
-        public static int Grant(IRunState run, int count, EventSink sink)
+        public static int Grant(IRunState run, int count, EventSink sink, bool allowBossOnly = false)
         {
             if (run == null || count <= 0) return 0;
 
@@ -110,7 +135,7 @@ namespace Yx3d.Logic
             int got = 0;
             for (int i = 0; i < count; i++)
             {
-                string id = Pick(run.RelicCatalog, run.Relics, run.Rng);
+                string id = Pick(run.RelicCatalog, run.Relics, run.Rng, allowBossOnly);
                 if (string.IsNullOrEmpty(id)) break;
 
                 // Pick 已经排除了已持有的，走到这里的 false 只可能是并发/被改动 —— 停手而不是硬塞

@@ -165,6 +165,11 @@ namespace Yx3d.Content
         /// </summary>
         public bool HostDriven;
 
+        /// <summary>
+        /// 只在 Boss 掉落的池子里出现（S134）。见 RelicSpec.BossOnly 的说明。
+        /// </summary>
+        public bool BossOnly;
+
         public List<RelicStatDef> Stats = new List<RelicStatDef>();
         public List<RelicHookDef> Hooks = new List<RelicHookDef>();
     }
@@ -197,7 +202,8 @@ namespace Yx3d.Content
             }
 
             RelicSpec spec = new RelicSpec(def.Id, def.DisplayName, def.Description,
-                                           def.IsIntrinsic, def.Droppable, def.HostDriven);
+                                           def.IsIntrinsic, def.Droppable, def.HostDriven,
+                                           def.BossOnly);
 
             BuildSetup(def, spec);
             BuildHooks(def, spec);

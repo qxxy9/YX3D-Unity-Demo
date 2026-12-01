@@ -55,6 +55,17 @@ public class CodexView : MonoBehaviour
 
         /// <summary>卡牌的 spec（图鉴要用 CardView 渲染它；遗物为 null）。</summary>
         public CardSpec Spec;
+
+        /// <summary>
+        /// 没有图标时那个占位块的底色。
+        /// 【为什么要这个字段】原先占位块是写死的灰色 —— 而状态条目全都没有图标，
+        /// 于是 7 个状态会显示成 7 个灰方块，看起来像"资源缺失"而不是"这是一个减益"。
+        /// 默认值就是原来那个灰，所以遗物缺图时的表现完全不变。
+        /// </summary>
+        public Color Tint = new Color(0.22f, 0.22f, 0.24f);
+
+        /// <summary>占位块正中间的一个字（状态用首字当临时图标）。空 = 不画。</summary>
+        public string Sigil;
     }
 
     private sealed class Section
@@ -407,9 +418,21 @@ public class CodexView : MonoBehaviour
         }
         else
         {
-            Image missing = UiKit.Panel("Missing", artRt, 8, new Color(0.22f, 0.22f, 0.24f));
+            // 没有图标：用条目自带的颜色画占位块。
+            // 状态条目给的是增益/减益色 + 一个首字，所以它看起来像"一个图标"，
+            // 而不是"这里缺了张图"。
+            Image missing = UiKit.Panel("Missing", artRt, 8, e.Tint);
             UiKit.Stretch(missing.rectTransform);
             missing.raycastTarget = false;
+
+            if (!string.IsNullOrEmpty(e.Sigil))
+            {
+                Text sigil = UiKit.Label("Sigil", artRt, 46, FontStyle.Bold, TextAnchor.MiddleCenter,
+                                         new Color(0.96f, 0.94f, 0.88f, 0.92f));
+                UiKit.Stretch(sigil.rectTransform);
+                sigil.raycastTarget = false;
+                sigil.text = e.Sigil;
+            }
         }
 
         Text name = UiKit.Label("Name", cell, 15, FontStyle.Bold, TextAnchor.MiddleCenter,
@@ -508,6 +531,51 @@ public class CodexView : MonoBehaviour
             relicSection.Entries.Add(e);
         }
         sections.Add(relicSection);
+
+        // ——— 状态（S126）———
+        //
+        // 【为什么需要这一页】战斗里状态 chip 有悬停说明（StatusChipsView），
+        // 但图鉴才是"我不在战斗里、想把规则看清楚"的地方。
+        // 玩家翻图鉴发现"易伤 / 虚弱 / 锐气"没有解释 —— 那不是文案缺失，
+        // 是这一页根本不存在。
+        //
+        // 【为什么不能在这里写死状态列表】StatusCatalog 的注释明确说过：
+        // "加一种状态 = 改枚举 + 加表项"，它自己会用断言保证两处一致。
+        // 图鉴如果另抄一份清单，就会出现"表里有、图鉴没有"的漂移 ——
+        // 和之前脚底路径那个 bug 是同一种病（副本与真源各写一遍）。
+        // 所以这里只遍历表，一个状态名都不写。
+        Section statusSection = new Section();
+        statusSection.Label = "状态";
+        statusSection.Accent = new Color(0.56f, 0.62f, 0.76f);
+
+        for (int k = 0; k < StatusCatalog.Count; k++)
+        {
+            StatusKind kind = (StatusKind)k;
+            StatusSpec spec;
+            if (!StatusCatalog.TryGet(kind, out spec) || spec == null) continue;
+
+            Entry e = new Entry();
+            e.Id = "status_" + kind;
+            e.Name = spec.DisplayName;
+            e.Meta = spec.IsDebuff ? "减益状态" : "增益状态";
+            e.Detail = spec.Description;
+            e.OneLine = spec.Description;
+            e.Cost = -1;
+
+            // 和战斗里状态 chip 用同一套配色（见 StatusChipsView），
+            // 玩家在战斗里认识的"红色=减益 / 绿色=增益"在这里能直接对上。
+            e.Tint = spec.IsDebuff
+                ? new Color(0.42f, 0.16f, 0.22f, 0.95f)
+                : new Color(0.14f, 0.32f, 0.26f, 0.95f);
+
+            // 首字当临时图标：没有美术也能一眼分辨。
+            e.Sigil = string.IsNullOrEmpty(spec.DisplayName)
+                ? "?"
+                : spec.DisplayName.Substring(0, 1);
+
+            statusSection.Entries.Add(e);
+        }
+        sections.Add(statusSection);
 
         return sections;
     }

@@ -60,6 +60,28 @@ namespace Yx3d.Logic
                 if (stacks > 0) owner.SetStatus(spec.Kind, stacks - 1);
             }
         }
+
+        /// <summary>
+        /// 自己的回合结束。把"只在本回合有效"的状态**归零**。
+        ///
+        /// 【为什么不能并进 OnRoundEnd】那个方法处理的是"每轮 -1"（易伤、虚弱），
+        /// 语义是"慢慢褪色"；这里处理的是"归零"（锐气）。
+        /// 差一层就会被玩家看出来：打 3 层锐气，下回合还剩 2 层，
+        /// 那它就是"慢衰减的永久力量"，不是"本回合的爆发"。
+        /// </summary>
+        public static void OnPlayerTurnEnd(CombatState state, EventSink sink, CombatantState owner)
+        {
+            if (owner == null) return;
+
+            IReadOnlyList<StatusSpec> all = StatusCatalog.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                StatusSpec spec = all[i];
+                if (spec.Decay != StatusDecay.EndOfPlayerTurn) continue;
+
+                if (owner.GetStatus(spec.Kind) > 0) owner.SetStatus(spec.Kind, 0);
+            }
+        }
     }
 
     /// <summary>

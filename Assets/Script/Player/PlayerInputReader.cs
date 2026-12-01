@@ -10,7 +10,35 @@ using UnityEngine;
 public class PlayerInputReader : MonoBehaviour
 {
     [Header("视角")]
-    [SerializeField] private float mouseSensitivity = 2.2f;
+    // ——— 鼠标灵敏度（S131）———
+    //
+    // 【为什么从 SerializeField 改成 PlayerPrefs】原来它只能在 Inspector 里调，
+    // 玩家拿到成品之后完全没办法 —— 而第一人称的灵敏度不合手是"玩不下去"级别的问题
+    // （有人会晕 3D），不是锦上添花。
+    //
+    // 【为什么不用实例字段】暂停菜单要在运行时改它，而且改完要跨场景保留。
+    // 静态属性 + PlayerPrefs 一次解决两件事。
+    private const string SensitivityKey = "yx3d.mouse.sensitivity";
+    public const float MinSensitivity = 0.5f;
+    public const float MaxSensitivity = 6f;
+    private const float DefaultSensitivity = 2.2f;
+
+    private static float _sensitivity = -1f;
+
+    public static float Sensitivity
+    {
+        get
+        {
+            if (_sensitivity < 0f)
+                _sensitivity = PlayerPrefs.GetFloat(SensitivityKey, DefaultSensitivity);
+            return _sensitivity;
+        }
+        set
+        {
+            _sensitivity = Mathf.Clamp(value, MinSensitivity, MaxSensitivity);
+            PlayerPrefs.SetFloat(SensitivityKey, _sensitivity);
+        }
+    }
 
     /// <summary>
     /// 必须按住鼠标左键才转视角（2026-10-13 用户定稿）。
@@ -52,7 +80,11 @@ public class PlayerInputReader : MonoBehaviour
     [SerializeField] private KeyCode deckToggleKey = KeyCode.Tab;
 
     [Tooltip("关闭「查看牌组」面板。")]
-    [SerializeField] private KeyCode deckCloseKey = KeyCode.Escape;
+    // 【S130 改：不再用 Esc】Esc 现在是全局暂停键。
+    // 两个 Update 都监听 Esc 时，谁先跑不确定 —— 会出现"关掉牌组的同时弹出暂停菜单"。
+    // 牌组本来就是 Tab 一键开关（OnDeckToggleRequested 内部判断 IsOpen），
+    // 所以 Esc 这一路收回去，统一由 GameFlowHost 按"最上层先关"的顺序处理。
+    [SerializeField] private KeyCode deckCloseKey = KeyCode.None;
 
     /// <summary>玩家按下了"开关查看面板"。只上报，不判断。为 null 时静默丢弃。</summary>
     public System.Action DeckToggleRequested;
@@ -96,9 +128,9 @@ public class PlayerInputReader : MonoBehaviour
 
         if (!data.LookLocked && lookReady && holding)
         {
-            data.CameraYaw += Input.GetAxis("Mouse X") * mouseSensitivity;
+            data.CameraYaw += Input.GetAxis("Mouse X") * Sensitivity;
             data.CameraPitch = Mathf.Clamp(
-                data.CameraPitch - Input.GetAxis("Mouse Y") * mouseSensitivity,
+                data.CameraPitch - Input.GetAxis("Mouse Y") * Sensitivity,
                 -80f, 80f);
         }
 

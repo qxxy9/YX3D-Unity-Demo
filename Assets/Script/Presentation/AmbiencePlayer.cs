@@ -45,6 +45,10 @@ public sealed class AmbiencePlayer : MonoBehaviour
     private float _musicScale = 1f;
     private float _musicTarget = 1f;
 
+    /// <summary>主菜单场景里不放底噪（S129）。名字和 MusicPlayer 保持一致 —— 两处规则必须是同一条。</summary>
+    private const string MenuSceneName = "StartScene";
+    private bool _menuMode;
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void AutoCreate()
     {
@@ -81,7 +85,38 @@ public sealed class AmbiencePlayer : MonoBehaviour
         _source.spatialBlend = 0f;
         _source.bypassReverbZones = true;
         _source.volume = 0f;          // 从 0 淡入，避免一进游戏就"嗡"一下
-        _source.Play();
+
+        // 【S129】这里原本无条件 Play() —— 于是开始界面一直有一层 55Hz 嗡鸣，
+        // 玩家听到的"开始界面的噪声"就是它。底噪是"地牢里的空气"，主菜单不该有。
+        ApplyScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name);
+    }
+
+    private void OnEnable() { UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded; }
+    private void OnDisable() { UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnSceneLoaded; }
+
+    private static void OnSceneLoaded(UnityEngine.SceneManagement.Scene scene,
+                                      UnityEngine.SceneManagement.LoadSceneMode mode)
+    {
+        if (_instance != null) _instance.ApplyScene(scene.name);
+    }
+
+    /// <summary>按场景决定要不要底噪。</summary>
+    private void ApplyScene(string sceneName)
+    {
+        _menuMode = sceneName == MenuSceneName;
+
+        if (_source == null) return;
+
+        if (_menuMode)
+        {
+            if (_source.isPlaying) _source.Stop();
+            Debug.Log("[环境音] " + sceneName + "：静音（主菜单不放底噪）");
+        }
+        else if (!_source.isPlaying)
+        {
+            _source.Play();
+            Debug.Log("[环境音] " + sceneName + "：开始播放底噪");
+        }
     }
 
     private void OnDestroy()
@@ -93,11 +128,19 @@ public sealed class AmbiencePlayer : MonoBehaviour
     {
         if (_source == null) return;
 
+        // 主菜单：不加底噪。这里再拦一次是因为 Stop() 只停一次，
+        // 而 Update 每帧都在写 volume —— 万一别处把 source 又拉起来，这里立刻按住。
+        if (_menuMode)
+        {
+            if (_source.isPlaying) _source.Stop();
+            return;
+        }
+
         float step = BlendSpeed * Time.unscaledDeltaTime;
         _combatScale = Mathf.MoveTowards(_combatScale, _combatTarget, step);
         _musicScale = Mathf.MoveTowards(_musicScale, _musicTarget, step);
 
-        _source.volume = BaseVolume * _combatScale * _musicScale * SfxPlayer.Volume;
+        _source.volume = BaseVolume * _combatScale * _musicScale * MusicPlayer.Volume;
     }
 
     /// <summary>进/出战斗时调用。战斗里让位给短音效。</summary>

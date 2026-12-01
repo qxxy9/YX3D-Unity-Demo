@@ -50,6 +50,9 @@ public class NightModeDirector : MonoBehaviour
 
     /// <summary>场景里除方向光以外的灯（灯管、台灯…）。夜里一起压。</summary>
     private Light[] _lamps;
+
+    /// <summary>带火堆光的节点（只有休息处）。缓存，在切换黑夜时重建。</summary>
+    private NodeView[] _glowNodes;
     private float[] _lampIntensity;
     private float _lampFactor = 0.25f;
 
@@ -201,12 +204,14 @@ public class NightModeDirector : MonoBehaviour
     /// <summary>关/开黑夜。F1 与开局装配调它；战斗不调（战斗中保持当前状态）。</summary>
     public void SetNight(bool on)
     {
+        _glowNodes = null;   // 节点可能刚建出来，重新扫
         _target = on ? 1f : 0f;
     }
 
     /// <summary>跳过过渡直接到位（读档、开局）。</summary>
     public void SnapTo(bool on)
     {
+        _glowNodes = null;
         _target = on ? 1f : 0f;
         _current = _target;
         Apply();
@@ -238,6 +243,30 @@ public class NightModeDirector : MonoBehaviour
         // ★ 真正起作用的是这一行：Flat 模式下环境光就是 ambientLight × ambientIntensity，
         // 而 URP 读的是烘进 SH probe 的版本。两者一起压 + 下面重建 probe，才看得到变化。
         RenderSettings.ambientLight = Color.Lerp(_ambientColor, _ambientColor * 0.12f, t);
+
+        // ——— 火堆：白天熄灭、夜里点满 ———
+        //
+        // 【为什么它需要单独处理，而不是像灯管一样"压暗"】
+        // 火堆光在_lamps 扫描时就被按名字排除了 —— 那是为了"夜里别把它自己压灭"。
+        // 但排除之后就没有任何代码管它的强度了，于是一直保持 6.5，白天也照出一圈暖光。
+        // "夜里不压" 和 "白天该亮" 是两件事。
+        if (_glowNodes == null)
+        {
+            NodeView[] all = FindObjectsOfType<NodeView>();
+            int n = 0;
+            for (int i = 0; i < all.Length; i++) if (all[i] != null && all[i].HasGlow) n++;
+            _glowNodes = new NodeView[n];
+            int at = 0;
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i] == null || !all[i].HasGlow) continue;
+                _glowNodes[at++] = all[i];
+            }
+        }
+        for (int i = 0; i < _glowNodes.Length; i++)
+        {
+            if (_glowNodes[i] != null) _glowNodes[i].ApplyGlowNight(t);
+        }
 
         // 灯管：走廊里最亮的光源往往是它们，不压就等于什么都没做。
         if (_lamps != null)
