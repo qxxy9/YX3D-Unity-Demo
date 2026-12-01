@@ -31,6 +31,59 @@ public static class UiSprites
     /// <summary>实心圆（白色）。</summary>
     public static Sprite FillCircle(int diameter) { return MakeCircle(diameter, 0); }
 
+    /// <summary>
+    /// 实心心形（白色）。用于"生命"的符号 —— 圆点分不出是金币还是血。
+    ///
+    /// 【为什么程序化画】项目没有 UI 美术资源，而为一个小图标去拉一张图不值得。
+    /// 用一个隐函数心形：(x² + y² − 1)³ − x²y³ ≤ 0，尖朝下、两瓣朝上，
+    /// 形状在 20–40 px 这个尺度上足够认得出。
+    ///
+    /// 【为什么不用字符 ❤】字体缺字时会显示成方块，而这个项目的字体是系统字体，
+    /// 不能保证每台机器都有那一个字形（见 VitalBadgeView 原来用圆点的注释）。
+    /// </summary>
+    public static Sprite Heart(int diameter)
+    {
+        if (diameter < 8) diameter = 8;
+
+        string key = "heart:" + diameter;
+        Sprite cached;
+        if (Cache.TryGetValue(key, out cached)) return cached;
+
+        Texture2D tex = NewTexture(diameter, diameter);
+        Color32[] px = new Color32[diameter * diameter];
+
+        for (int y = 0; y < diameter; y++)
+        {
+            for (int x = 0; x < diameter; x++)
+            {
+                // 归一化到 [-1, 1]；y 轴向上（贴图坐标 y=0 在底部）
+                float u = (x + 0.5f) / diameter * 2f - 1f;
+                float v = (y + 0.5f) / diameter * 2f - 1f;
+
+                // 心形会被公式撑到接近 ±1.3，先压一点，避免贴边被裁
+                u *= 1.15f;
+                v *= 1.15f;
+
+                float u2 = u * u;
+                float v2 = v * v;
+                float core = u2 + v2 - 1f;
+                float f = core * core * core - u2 * v2 * v;
+
+                // f < 0 在内部。乘一个系数做 1px 左右的软边 —— 太小会锯齿，太大会糊。
+                float coverage = Mathf.Clamp01(0.5f - f * 5f);
+                px[y * diameter + x] = White(coverage);
+            }
+        }
+
+        tex.SetPixels32(px);
+        tex.Apply();
+
+        Sprite s = Sprite.Create(tex, new Rect(0f, 0f, diameter, diameter),
+                                 new Vector2(0.5f, 0.5f), 100f);
+        Cache[key] = s;
+        return s;
+    }
+
     /// <summary>圆环（白色，内部透明）。</summary>
     public static Sprite OutlineCircle(int diameter, int width) { return MakeCircle(diameter, width); }
 
